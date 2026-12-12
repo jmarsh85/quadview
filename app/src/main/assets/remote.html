@@ -65,6 +65,20 @@
   </div>
 
   <h2>Now playing</h2>
+  <div class="card">
+    <div id="playing" class="sub">Nothing playing.</div>
+    <div class="row" style="margin-top:8px"><button id="copyPlaying" class="small">Copy these pages to the Launch boxes</button></div>
+  </div>
+
+  <h2>Send one link to a pane</h2>
+  <div class="card">
+    <div class="sub">Replaces just that pane; the others keep playing. A pane number that isn't open yet gets added.</div>
+    <label for="oneUrl">Link</label>
+    <textarea id="oneUrl" placeholder="Paste a channel or video link"></textarea>
+    <div class="row" id="sendRow" style="margin-top:8px"></div>
+  </div>
+
+  <h2>Controls</h2>
   <div class="card" id="controls"></div>
 
   <h2>Saved from phone</h2>
@@ -172,6 +186,26 @@ function control(action, pane) { post('/api/control', { action, pane }); }
   row.append(g, x); c.append(row);
 })();
 
+// Send one link to a pane
+let playingPanes = [];
+(function buildSend() {
+  const row = $('#sendRow');
+  for (let i = 0; i < 4; i++) {
+    const b = document.createElement('button'); b.className = 'small primary'; b.textContent = 'Pane ' + (i + 1);
+    b.onclick = async () => {
+      const url = $('#oneUrl').value.trim();
+      if (!url) { toast('Paste a link first', true); return; }
+      if (await post('/api/control', { action: 'load', pane: i, url })) { toast('Sent to pane ' + (i + 1)); setTimeout(refresh, 2500); }
+    };
+    row.append(b);
+  }
+})();
+$('#copyPlaying').onclick = () => {
+  if (!playingPanes.length) { toast('Nothing playing', true); return; }
+  fill({ panes: playingPanes, audio: Number($('#audio').value), desktopMode: $('#desktop').checked, videoOnly: $('#videoOnly').checked, name: '' });
+  toast('Copied. Name it and tap Save to keep it.');
+};
+
 // Preset lists
 function presetRow(p, isLocal) {
   const row = document.createElement('div'); row.className = 'preset';
@@ -210,6 +244,13 @@ async function refresh() {
     $('#dot').className = 'dot' + (s.tvOpen ? ' on' : '');
     $('#tvstate').textContent = s.playing ? 'Streams playing on the TV'
       : s.tvOpen ? 'QuadView is open on the TV' : 'QuadView is in the background: open it on the TV to launch';
+    playingPanes = (s.panes || []).filter(Boolean);
+    const pl = $('#playing'); pl.textContent = '';
+    if (!s.playing || !playingPanes.length) { pl.textContent = 'Nothing playing.'; }
+    else (s.panes || []).forEach((u, i) => {
+      const d = document.createElement('div'); d.style.cssText = 'padding:4px 0;word-break:break-all;color:var(--text)';
+      d.textContent = (i + 1) + '. ' + (u || '(loading)'); pl.append(d);
+    });
     renderList($('#local'), s.local, true, 'Nothing saved yet. Use "Save" above.');
     renderList($('#online'), s.online, false, 'No presets in presets.json.');
   } catch (e) {

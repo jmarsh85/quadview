@@ -45,23 +45,37 @@ public class QuadActivity extends Activity {
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
                     + "Chrome/131.0.0.0 Safari/537.36";
 
-    /** Injected into every page: mutes/unmutes, nudges autoplay, optional video-only view. */
+    /**
+     * Injected into every page: controls sound (using YouTube's own player when present),
+     * keeps panes playing unless you paused them, and the optional video-only view.
+     */
     private static final String SCRIPT =
             "(function(){if(window.__qv)return;"
-            + "var q=window.__qv={muted:true,videoOnly:false,autoUntil:Date.now()+30000};"
+            + "var q=window.__qv={muted:true,videoOnly:false,userPaused:false,hold:false};"
             + "function big(){var b=null,a=0;document.querySelectorAll('video').forEach(function(v){"
             + "var r=v.getBoundingClientRect(),s=r.width*r.height;if(s>a){a=s;b=v;}});return b;}"
+            + "function yt(){var p=document.getElementById('movie_player');"
+            + "return (p&&typeof p.mute==='function'&&typeof p.getPlayerState==='function')?p:null;}"
             + "q.big=big;"
-            + "q.apply=function(){document.querySelectorAll('video,audio').forEach(function(v){"
-            + "v.muted=q.muted;if(!q.muted)v.volume=1;"
-            + "if(v.paused&&Date.now()<q.autoUntil&&v.readyState>=2){var p=v.play();if(p&&p.catch)p.catch(function(){});}});"
+            + "q.apply=function(){var p=yt();"
+            + "if(p){try{if(q.muted){if(!p.isMuted())p.mute();}else{if(p.isMuted())p.unMute();"
+            + "if(p.getVolume&&p.getVolume()<100)p.setVolume(100);}"
+            + "var st=p.getPlayerState();if((st===2||st===5)&&!q.userPaused&&!q.hold)p.playVideo();}catch(e){}}"
+            + "document.querySelectorAll('video,audio').forEach(function(v){"
+            + "if(v.muted!==q.muted)v.muted=q.muted;if(!q.muted&&v.volume<1)v.volume=1;"
+            + "if(!p&&v.paused&&!v.ended&&!q.userPaused&&!q.hold&&v.readyState>=2){"
+            + "var r=v.play();if(r&&r.catch)r.catch(function(){});}});"
             + "if(q.videoOnly){var v=big();if(v&&!v.__qvFull){v.__qvFull=true;var s=v.style;"
             + "s.setProperty('position','fixed','important');s.setProperty('top','0','important');"
             + "s.setProperty('left','0','important');s.setProperty('width','100vw','important');"
             + "s.setProperty('height','100vh','important');s.setProperty('z-index','2147483647','important');"
             + "s.setProperty('background','#000','important');s.setProperty('object-fit','contain','important');"
             + "document.documentElement.style.overflow='hidden';}}};"
-            + "q.toggle=function(){q.autoUntil=0;var v=big();if(v){if(v.paused){v.play();}else{v.pause();}}};"
+            + "q.toggle=function(){var p=yt(),v=big(),paused;"
+            + "if(p){paused=p.getPlayerState()!==1;}else{paused=v?v.paused:false;}"
+            + "q.userPaused=!paused;q.hold=false;"
+            + "if(p){if(paused)p.playVideo();else p.pauseVideo();}"
+            + "else if(v){if(paused)v.play();else v.pause();}};"
             + "setInterval(function(){q.apply();},1500);})();";
 
     /** The grid currently on screen, for the phone remote. */
@@ -71,6 +85,8 @@ public class QuadActivity extends Activity {
             "(?:youtube\\.com/(?:watch\\?(?:.*&)?v=|live/|shorts/)|youtu\\.be/)([A-Za-z0-9_-]{11})");
 
     private final List<FrameLayout> frames = new ArrayList<>();
+    /** Each pane's current page, readable from the remote server thread. */
+    private volatile String[] paneUrls = new String[0];
     private final List<WebView> webs = new ArrayList<>();
     private final List<LinearLayout> rows = new ArrayList<>();
     private final List<View> fillers = new ArrayList<>();
@@ -184,6 +200,12 @@ public class QuadActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 inject(view, null);
+                recordUrls();
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                recordUrls(); // also catches in-page navigation
             }
         });
 
@@ -338,17 +360,34 @@ public class QuadActivity extends Activity {
         updateBorders();
     }
 
+    /**
+     * Full screen shrinks the other panes to 1 pixel instead of hiding them.
+     * Hidden pages get paused by the browser engine; 1-pixel ones keep playing.
+     */
     private void applyLayout() {
+        int one = 1;
         for (int i = 0; i < frames.size(); i++) {
-            frames.get(i).setVisibility(!fullscreen || i == selected ? View.VISIBLE : View.GONE);
+            FrameLayout f = frames.get(i);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) f.getLayoutParams();
+            boolean big = !fullscreen || i == selected;
+            lp.width = big ? 0 : one;
+            lp.weight = big ? 1f : 0f;
+            f.setLayoutParams(lp);
         }
-        for (View f : fillers) f.setVisibility(fullscreen ? View.GONE : View.VISIBLE);
-        for (LinearLayout row : rows) {
-            boolean any = false;
-            for (int c = 0; c < row.getChildCount(); c++) {
-                if (row.getChildAt(c).getVisibility() == View.VISIBLE) any = true;
-            }
-            row.setVisibility(any ? View.VISIBLE : View.GONE);
+        for (View filler : fillers) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) filler.getLayoutParams();
+            lp.width = 0;
+            lp.weight = fullscreen ? 0f : 1f;
+            filler.setLayoutParams(lp);
+        }
+        int selRow = cols == 0 ? 0 : selected / cols;
+        for (int r = 0; r < rows.size(); r++) {
+            LinearLayout row = rows.get(r);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) row.getLayoutParams();
+            boolean big = !fullscreen || r == selRow;
+            lp.height = big ? 0 : one;
+            lp.weight = big ? 1f : 0f;
+            row.setLayoutParams(lp);
         }
     }
 
@@ -456,6 +495,8 @@ public class QuadActivity extends Activity {
 
     private void click() {
         WebView w = webs.get(selected);
+        // You're working this page by hand: stop auto-resuming it until it navigates
+        w.evaluateJavascript("window.__qv&&(window.__qv.hold=true)", null);
         int[] b = paneBounds();
         float x = px - b[0], y = py - b[1];
         long t = SystemClock.uptimeMillis();
@@ -478,11 +519,51 @@ public class QuadActivity extends Activity {
         if (a == null) return false;
         final String action = j.optString("action");
         final int pane = j.optInt("pane", -1);
-        a.runOnUiThread(() -> a.handleRemote(action, pane));
+        final String url = j.optString("url", "").trim();
+        a.runOnUiThread(() -> a.handleRemote(action, pane, url));
         return true;
     }
 
-    private void handleRemote(String action, int pane) {
+    /** Current page of each pane, for the remote's "Now playing" list. */
+    static org.json.JSONArray currentUrls() {
+        org.json.JSONArray arr = new org.json.JSONArray();
+        QuadActivity a = current;
+        if (a != null) for (String u : a.paneUrls) arr.put(u == null ? "" : u);
+        return arr;
+    }
+
+    private void recordUrls() {
+        String[] u = new String[webs.size()];
+        for (int i = 0; i < webs.size(); i++) u[i] = webs.get(i).getUrl();
+        paneUrls = u;
+    }
+
+    private void handleRemote(String action, int pane, String url) {
+        if (action.equals("load")) {
+            if (url.isEmpty() || pane < 0 || pane > 3) return;
+            if (pane < webs.size()) {
+                load(webs.get(pane), url);
+                selected = pane;
+                updateBorders();
+            } else {
+                // Adding a pane: reopen the grid with the extra link
+                String[] cur = paneUrls;
+                List<String> urls = new ArrayList<>();
+                for (int i = 0; i < webs.size(); i++) {
+                    String u = i < cur.length && cur[i] != null ? cur[i] : getIntent().getStringArrayExtra("urls")[i];
+                    urls.add(u);
+                }
+                urls.add(url);
+                android.content.Intent i = new android.content.Intent(this, QuadActivity.class);
+                i.putExtra("urls", urls.toArray(new String[0]));
+                i.putExtra("audio", audio);
+                i.putExtra("videoOnly", videoOnly);
+                i.putExtra("desktop", desktop);
+                i.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                startActivity(i);
+            }
+            return;
+        }
         if (webs.isEmpty() || isFinishing()) return;
         boolean valid = pane >= 0 && pane < webs.size();
         int target = valid ? pane : selected;

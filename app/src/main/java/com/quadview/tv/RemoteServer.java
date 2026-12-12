@@ -104,6 +104,7 @@ final class RemoteServer {
             state.put("local", Store.localPresets(app));
             state.put("tvOpen", QuadViewApp.visible > 0);
             state.put("playing", QuadActivity.current != null);
+            state.put("panes", QuadActivity.currentUrls());
             send(out, 200, "application/json", state.toString());
             return;
         }
