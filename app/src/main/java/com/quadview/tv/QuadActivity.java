@@ -29,6 +29,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.json.JSONObject;
 
 /** Shows 1–4 web pages in a grid, each in its own WebView, sharing one sign-in. */
 public class QuadActivity extends Activity {
@@ -59,6 +63,12 @@ public class QuadActivity extends Activity {
             + "document.documentElement.style.overflow='hidden';}}};"
             + "q.toggle=function(){q.autoUntil=0;var v=big();if(v){if(v.paused){v.play();}else{v.pause();}}};"
             + "setInterval(function(){q.apply();},1500);})();";
+
+    /** The grid currently on screen, for the phone remote. */
+    static volatile QuadActivity current;
+
+    private static final Pattern YOUTUBE = Pattern.compile(
+            "(?:youtube\\.com/(?:watch\\?(?:.*&)?v=|live/|shorts/)|youtu\\.be/)([A-Za-z0-9_-]{11})");
 
     private final List<FrameLayout> frames = new ArrayList<>();
     private final List<WebView> webs = new ArrayList<>();
@@ -144,6 +154,7 @@ public class QuadActivity extends Activity {
 
         setContentView(root);
 
+        current = this;
         for (int i = 0; i < n; i++) load(webs.get(i), urls[i]);
         updateBorders();
         if (loginMode) root.post(() -> setPointerMode(true));
@@ -195,7 +206,19 @@ public class QuadActivity extends Activity {
         return w;
     }
 
-    private void load(WebView w, String url) {
+    /** Turns normal YouTube links into player links and adds https:// when missing. */
+    static String normalize(String url) {
+        String u = url.trim();
+        Matcher m = YOUTUBE.matcher(u);
+        if (!u.contains("/embed/") && m.find()) {
+            return "https://www.youtube.com/embed/" + m.group(1) + "?autoplay=1&mute=1&playsinline=1";
+        }
+        if (!u.matches("(?i)^[a-z][a-z0-9+.-]*:.*")) u = "https://" + u;
+        return u;
+    }
+
+    private void load(WebView w, String rawUrl) {
+        String url = normalize(rawUrl);
         Map<String, String> headers = new HashMap<>();
         if (url.contains("youtube.com/embed") || url.contains("youtube-nocookie.com/embed")) {
             // YouTube embeds refuse to play without a referrer
@@ -447,11 +470,59 @@ public class QuadActivity extends Activity {
         pointer.pulse();
     }
 
+    // ---------- phone remote ----------
+
+    /** Called from the remote server thread. Returns false if no grid is open. */
+    static boolean remote(JSONObject j) {
+        final QuadActivity a = current;
+        if (a == null) return false;
+        final String action = j.optString("action");
+        final int pane = j.optInt("pane", -1);
+        a.runOnUiThread(() -> a.handleRemote(action, pane));
+        return true;
+    }
+
+    private void handleRemote(String action, int pane) {
+        if (webs.isEmpty() || isFinishing()) return;
+        boolean valid = pane >= 0 && pane < webs.size();
+        int target = valid ? pane : selected;
+        switch (action) {
+            case "sound":
+                selected = target;
+                if (fullscreen) applyLayout();
+                setAudio(target);
+                break;
+            case "full":
+                selected = target;
+                if (!fullscreen && webs.size() > 1) {
+                    toggleFullscreen();
+                } else {
+                    applyLayout();
+                    setAudio(target);
+                }
+                break;
+            case "grid":
+                if (fullscreen) toggleFullscreen();
+                break;
+            case "pause":
+                inject(webs.get(target), "window.__qv.toggle();");
+                break;
+            case "reload":
+                webs.get(target).reload();
+                break;
+            case "close":
+                finish();
+                return;
+        }
+        updateBorders();
+    }
+
     // ---------- lifecycle ----------
 
     @Override
     protected void onPause() {
         super.onPause();
+        QuadViewApp.visible--;
         CookieManager.getInstance().flush(); // keep the sign-in
         for (WebView w : webs) w.onPause();
     }
@@ -459,11 +530,13 @@ public class QuadActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        QuadViewApp.visible++;
         for (WebView w : webs) w.onResume();
     }
 
     @Override
     protected void onDestroy() {
+        if (current == this) current = null;
         for (WebView w : webs) {
             ViewGroup parent = (ViewGroup) w.getParent();
             if (parent != null) parent.removeView(w);

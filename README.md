@@ -33,3 +33,9 @@ Editing presets does not trigger a new build.
 | Play/Pause | pause/play that pane | — |
 | Rewind | reload that pane | — |
 | Back | exit full screen / back to presets | exit pointer mode |
+
+## Phone / computer remote
+With QuadView open on the TV, visit the address shown at the top of its home screen
+(e.g. `http://192.168.1.50:8765`) from any phone or computer on your home Wi-Fi.
+Paste up to 4 links, tap **Launch on TV**. Regular YouTube links are converted automatically.
+You can also save presets on the TV, and control sound, full screen, pause, reload and close.

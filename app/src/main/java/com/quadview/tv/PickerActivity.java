@@ -2,9 +2,9 @@ package com.quadview.tv;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -13,25 +13,24 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 
-/** Home screen: lists presets (downloaded from presets_url, cached, or built in). */
+/** Home screen: presets from GitHub, presets saved from the phone, and the remote address. */
 public class PickerActivity extends Activity {
+
+    static volatile PickerActivity current;
 
     private LinearLayout list;
     private TextView status;
-    private SharedPreferences prefs;
+    private TextView remote;
+    private String source = "built-in";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        prefs = getSharedPreferences("qv", MODE_PRIVATE);
+        current = this;
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(0xFF101418);
@@ -45,41 +44,65 @@ public class PickerActivity extends Activity {
         title.setTextSize(32);
         title.setTextColor(0xFFFFFFFF);
 
+        remote = new TextView(this);
+        remote.setTextSize(18);
+        remote.setTextColor(0xFF2E9BFF);
+        remote.setPadding(0, dp(6), 0, 0);
+
         status = new TextView(this);
         status.setTextSize(14);
         status.setTextColor(0xFF9AA4AE);
-        status.setPadding(0, dp(4), 0, dp(12));
+        status.setPadding(0, dp(4), 0, dp(8));
 
         TextView help = new TextView(this);
         help.setText("In the grid: arrows pick a pane · OK = sound to that pane · hold OK = full screen · "
                 + "Menu = pointer mode (click, sign in) · Play/Pause = pause pane · Back = exit");
         help.setTextSize(13);
         help.setTextColor(0xFF6E7781);
-        help.setPadding(0, 0, 0, dp(12));
+        help.setPadding(0, 0, 0, dp(8));
 
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
 
         root.addView(title);
+        root.addView(remote);
         root.addView(status);
         root.addView(help);
         root.addView(list);
         scroll.addView(root);
         setContentView(scroll);
 
-        String cached = prefs.getString("presets", null);
-        if (cached != null) {
-            applyConfig(cached, "saved copy");
-        } else {
-            applyConfig(readAsset(), "built-in");
-        }
+        if (Store.prefs(this).getString("presets", null) != null) source = "saved copy";
+        rebuild();
         fetchRemote();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        QuadViewApp.visible++;
+        String ip = Store.localIp();
+        remote.setText(ip == null
+                ? "Phone remote: connect the TV to your network"
+                : "Phone remote: http://" + ip + ":" + RemoteServer.PORT);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        QuadViewApp.visible--;
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (current == this) current = null;
+        super.onDestroy();
     }
 
     private void fetchRemote() {
         final String base = getString(R.string.presets_url);
         if (base == null || base.trim().isEmpty()) return;
-        status.setText(status.getText() + " · updating…");
+        status.setText("Presets: " + source + " · updating…");
         new Thread(() -> {
             try {
                 String url = base + (base.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
@@ -89,76 +112,101 @@ public class PickerActivity extends Activity {
                 c.setUseCaches(false);
                 int code = c.getResponseCode();
                 if (code != 200) throw new IOException("HTTP " + code);
-                final String body = readStream(c.getInputStream());
+                final String body = Store.readStream(c.getInputStream());
                 new JSONObject(body); // validate before saving
-                prefs.edit().putString("presets", body).apply();
-                runOnUiThread(() -> applyConfig(body, "online"));
+                Store.prefs(this).edit().putString("presets", body).apply();
+                runOnUiThread(() -> {
+                    source = "online";
+                    rebuild();
+                });
             } catch (Exception e) {
                 final String msg = e.getMessage();
-                runOnUiThread(() -> status.setText(
-                        status.getText().toString().replace(" · updating…", "")
-                                + " · online update failed (" + msg + ")"));
+                runOnUiThread(() -> {
+                    rebuild();
+                    status.setText(status.getText() + " · online update failed (" + msg + ")");
+                });
             }
         }).start();
     }
 
-    private void applyConfig(String json, String source) {
-        try {
-            final JSONObject cfg = new JSONObject(json);
-            list.removeAllViews();
-            JSONArray presets = cfg.optJSONArray("presets");
-            int count = presets == null ? 0 : presets.length();
-            Button first = null;
+    /** Redraws the button list from stored presets. */
+    void rebuild() {
+        View focused = getCurrentFocus();
+        CharSequence focusedText = focused instanceof Button ? ((Button) focused).getText() : null;
 
-            for (int i = 0; i < count; i++) {
-                final JSONObject p = presets.getJSONObject(i);
-                JSONArray panes = p.optJSONArray("panes");
-                int n = panes == null ? 0 : Math.min(panes.length(), 4);
-                Button b = makeButton(p.optString("name", "Preset " + (i + 1))
-                        + "   (" + n + (n == 1 ? " pane)" : " panes)"));
-                b.setOnClickListener(v -> launchPreset(cfg, p));
+        final JSONObject cfg = Store.onlineConfig(this);
+        list.removeAllViews();
+        Button first = null, refocus = null;
+
+        JSONArray online = cfg.optJSONArray("presets");
+        int onlineCount = online == null ? 0 : online.length();
+        for (int i = 0; i < onlineCount; i++) {
+            JSONObject p = online.optJSONObject(i);
+            if (p == null) continue;
+            Button b = presetButton(cfg, p, "Preset " + (i + 1));
+            list.addView(b);
+            if (first == null) first = b;
+            if (focusedText != null && focusedText.equals(b.getText())) refocus = b;
+        }
+
+        JSONArray local = Store.localPresets(this);
+        if (local.length() > 0) {
+            list.addView(sectionLabel("Saved from phone"));
+            for (int i = 0; i < local.length(); i++) {
+                JSONObject p = local.optJSONObject(i);
+                if (p == null) continue;
+                Button b = presetButton(cfg, p, "Saved " + (i + 1));
                 list.addView(b);
                 if (first == null) first = b;
+                if (focusedText != null && focusedText.equals(b.getText())) refocus = b;
             }
-
-            final String loginUrl = cfg.optString("loginUrl", "");
-            if (!loginUrl.isEmpty()) {
-                Button login = makeButton("Sign in / browse  (" + loginUrl + ")");
-                login.setOnClickListener(v -> {
-                    Intent i = new Intent(this, QuadActivity.class);
-                    i.putExtra("urls", new String[]{loginUrl});
-                    i.putExtra("login", true);
-                    i.putExtra("desktop", cfg.optBoolean("desktopMode", false));
-                    startActivity(i);
-                });
-                list.addView(login);
-                if (first == null) first = login;
-            }
-
-            Button reload = makeButton("Reload presets");
-            reload.setOnClickListener(v -> fetchRemote());
-            list.addView(reload);
-
-            status.setText("Presets: " + source + " · " + count + " loaded");
-            if (first != null) first.requestFocus();
-        } catch (Exception e) {
-            status.setText("Preset file error (" + source + "): " + e.getMessage());
         }
+
+        list.addView(sectionLabel("More"));
+        final String loginUrl = cfg.optString("loginUrl", "");
+        if (!loginUrl.isEmpty()) {
+            Button login = makeButton("Sign in / browse  (" + loginUrl + ")");
+            login.setOnClickListener(v -> {
+                Intent i = new Intent(this, QuadActivity.class);
+                i.putExtra("urls", new String[]{loginUrl});
+                i.putExtra("login", true);
+                i.putExtra("desktop", cfg.optBoolean("desktopMode", false));
+                startActivity(i);
+            });
+            list.addView(login);
+            if (first == null) first = login;
+        }
+
+        Button reload = makeButton("Reload presets");
+        reload.setOnClickListener(v -> fetchRemote());
+        list.addView(reload);
+        if (first == null) first = reload;
+
+        status.setText("Presets: " + source + " · " + onlineCount + " online, "
+                + local.length() + " saved from phone");
+        if (refocus != null) refocus.requestFocus();
+        else if (focusedText == null) first.requestFocus();
     }
 
-    private void launchPreset(JSONObject cfg, JSONObject p) {
+    private Button presetButton(JSONObject cfg, JSONObject p, String fallbackName) {
         JSONArray panes = p.optJSONArray("panes");
-        if (panes == null || panes.length() == 0) return;
-        int n = Math.min(panes.length(), 4);
-        String[] urls = new String[n];
-        for (int i = 0; i < n; i++) urls[i] = panes.optString(i, "about:blank");
+        int n = panes == null ? 0 : Math.min(panes.length(), 4);
+        Button b = makeButton(p.optString("name", fallbackName)
+                + "   (" + n + (n == 1 ? " pane)" : " panes)"));
+        b.setOnClickListener(v -> {
+            Intent i = Store.intentFor(this, cfg, p);
+            if (i != null) startActivity(i);
+        });
+        return b;
+    }
 
-        Intent i = new Intent(this, QuadActivity.class);
-        i.putExtra("urls", urls);
-        i.putExtra("audio", p.optInt("audio", 0));
-        i.putExtra("videoOnly", p.optBoolean("videoOnly", cfg.optBoolean("videoOnly", false)));
-        i.putExtra("desktop", p.optBoolean("desktopMode", cfg.optBoolean("desktopMode", false)));
-        startActivity(i);
+    private TextView sectionLabel(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(14);
+        t.setTextColor(0xFF9AA4AE);
+        t.setPadding(0, dp(20), 0, 0);
+        return t;
     }
 
     private Button makeButton(String text) {
@@ -172,23 +220,6 @@ public class PickerActivity extends Activity {
         lp.topMargin = dp(10);
         b.setLayoutParams(lp);
         return b;
-    }
-
-    private String readAsset() {
-        try {
-            return readStream(getAssets().open("presets.json"));
-        } catch (IOException e) {
-            return "{\"presets\":[]}";
-        }
-    }
-
-    private static String readStream(InputStream in) throws IOException {
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = r.readLine()) != null) sb.append(line).append('\n');
-        }
-        return sb.toString();
     }
 
     private int dp(int v) {
