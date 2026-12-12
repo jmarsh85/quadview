@@ -1,0 +1,35 @@
+# QuadView
+
+Android TV app (NVIDIA Shield, works on Fire TV too) that shows 1–4 web pages in a grid,
+each in its own browser pane, all sharing one sign-in.
+
+## Setup
+1. Create a **public** GitHub repo named `quadview` and upload everything in this folder,
+   including the hidden `.github` folder.
+2. GitHub builds the app automatically (Actions tab, about 3–5 minutes).
+3. On the Shield, install **Downloader** from the Play Store, enable
+   "Install unknown apps" for it, and open:
+   `https://github.com/jmarsh85/quadview/releases/latest/download/QuadView.apk`
+
+## Presets
+Edit `presets.json` in the repo (phone is fine). The app downloads it every time it opens.
+Editing presets does not trigger a new build.
+
+- `loginUrl`: page opened by the "Sign in / browse" button
+- `desktopMode`: pretend to be a desktop browser (true/false)
+- `videoOnly`: stretch the main video to fill the pane and hide the page around it
+- `presets[].name`: button label
+- `presets[].panes`: 1–4 links (1 = full screen, 2 = side by side, 3–4 = 2×2 grid)
+- `presets[].audio`: which pane starts with sound (0 = first)
+- `desktopMode` / `videoOnly` can also be set per preset
+
+## Remote controls
+| Key | Grid | Pointer mode |
+|---|---|---|
+| Arrows | pick pane (full screen: switch pane) | move pointer |
+| OK | give that pane the sound | click |
+| Hold OK | full screen on/off | — |
+| Menu (☰) | pointer mode | exit pointer mode |
+| Play/Pause | pause/play that pane | — |
+| Rewind | reload that pane | — |
+| Back | exit full screen / back to presets | exit pointer mode |
