@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Where the app downloads presets each time it opens.
+         Change jmarsh85/quadview if your username or repo name differs. -->
+    <string name="presets_url">https://raw.githubusercontent.com/jmarsh85/quadview/main/presets.json</string>
+</resources>
