@@ -59,8 +59,12 @@ final class RemoteServer {
             if (parts.length < 2) return;
             String method = parts[0];
             String path = parts[1];
+            String query = "";
             int q = path.indexOf('?');
-            if (q >= 0) path = path.substring(0, q);
+            if (q >= 0) {
+                query = path.substring(q + 1);
+                path = path.substring(0, q);
+            }
 
             int len = 0;
             String line;
@@ -81,7 +85,7 @@ final class RemoteServer {
             String bodyText = new String(body, 0, off, StandardCharsets.UTF_8);
 
             try {
-                route(app, out, method, path, bodyText);
+                route(app, out, method, path, query, bodyText);
             } catch (Exception e) {
                 JSONObject err = new JSONObject();
                 err.put("ok", false);
@@ -92,8 +96,23 @@ final class RemoteServer {
         }
     }
 
-    private static void route(Context app, OutputStream out, String method, String path, String body)
-            throws Exception {
+    private static String param(String query, String name) {
+        for (String pair : query.split("&")) {
+            int e = pair.indexOf('=');
+            String k = e < 0 ? pair : pair.substring(0, e);
+            if (k.equals(name)) {
+                try {
+                    return java.net.URLDecoder.decode(e < 0 ? "" : pair.substring(e + 1), "UTF-8");
+                } catch (Exception ex) {
+                    return "";
+                }
+            }
+        }
+        return "";
+    }
+
+    private static void route(Context app, OutputStream out, String method, String path, String query,
+                              String body) throws Exception {
         if (method.equals("GET") && (path.equals("/") || path.equals("/index.html"))) {
             send(out, 200, "text/html; charset=utf-8", Store.readAsset(app, "remote.html"));
             return;
@@ -104,10 +123,40 @@ final class RemoteServer {
             state.put("local", Store.localPresets(app));
             state.put("tvOpen", QuadViewApp.visible > 0);
             state.put("playing", QuadActivity.current != null);
-            state.put("panes", QuadActivity.currentUrls());
+            JSONObject grid = QuadActivity.stateJson();
+            state.put("panes", grid.optJSONArray("panes"));
+            state.put("grid", grid);
             state.put("build", Updater.currentBuild(app));
             state.put("updateStatus", Updater.status);
             send(out, 200, "application/json", state.toString());
+            return;
+        }
+        if (method.equals("GET") && path.equals("/api/library")) {
+            JSONObject lib = new JSONObject();
+            lib.put("online", Store.onlineConfig(app).optJSONArray("presets"));
+            lib.put("local", Store.localPresets(app));
+            lib.put("history", Store.history(app));
+            lib.put("layouts", Store.layouts(app));
+            send(out, 200, "application/json", lib.toString());
+            return;
+        }
+        if (method.equals("GET") && path.equals("/api/yt")) {
+            String qtext = param(query, "q").trim();
+            JSONObject r = new JSONObject();
+            r.put("results", qtext.isEmpty() ? new org.json.JSONArray()
+                    : YouTubeSearch.search(qtext, "1".equals(param(query, "live"))));
+            send(out, 200, "application/json", r.toString());
+            return;
+        }
+        if (method.equals("GET") && path.equals("/api/links")) {
+            int pane = -1;
+            try {
+                pane = Integer.parseInt(param(query, "pane"));
+            } catch (Exception ignored) {
+            }
+            JSONObject r = new JSONObject();
+            r.put("links", QuadActivity.pageLinks(pane));
+            send(out, 200, "application/json", r.toString());
             return;
         }
         if (method.equals("POST")) {
@@ -126,6 +175,10 @@ final class RemoteServer {
                 }
                 case "/api/save":
                     Store.saveLocal(app, j);
+                    QuadViewApp.presetsChanged();
+                    break;
+                case "/api/history/clear":
+                    Store.clearHistory(app);
                     QuadViewApp.presetsChanged();
                     break;
                 case "/api/delete":

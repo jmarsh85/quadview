@@ -87,6 +87,8 @@ public class QuadActivity extends Activity {
     private final List<FrameLayout> frames = new ArrayList<>();
     /** Each pane's current page, readable from the remote server thread. */
     private volatile String[] paneUrls = new String[0];
+    private volatile String[] paneTitles = new String[0];
+    private final List<android.widget.TextView> labels = new ArrayList<>();
     private final List<WebView> webs = new ArrayList<>();
     private final List<LinearLayout> rows = new ArrayList<>();
     private final List<View> fillers = new ArrayList<>();
@@ -144,6 +146,13 @@ public class QuadActivity extends Activity {
                     WebView w = createWebView();
                     f.addView(w, new FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                    android.widget.TextView label = makeLabel();
+                    FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                            android.view.Gravity.TOP | android.view.Gravity.START);
+                    llp.setMargins(dp(14), dp(12), dp(14), 0);
+                    f.addView(label, llp);
+                    labels.add(label);
                     row.addView(f, cell);
                     frames.add(f);
                     webs.add(w);
@@ -169,6 +178,7 @@ public class QuadActivity extends Activity {
         setContentView(root);
 
         current = this;
+        if (!loginMode) Store.recordLayout(this, java.util.Arrays.copyOf(urls, n));
         for (int i = 0; i < n; i++) load(webs.get(i), urls[i]);
         wake();
         updateBorders();
@@ -200,6 +210,7 @@ public class QuadActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 inject(view, null);
                 recordUrls();
+                if (!loginMode) Store.recordVisit(QuadActivity.this, url, view.getTitle());
             }
 
             @Override
@@ -217,6 +228,11 @@ public class QuadActivity extends Activity {
                 }
                 if (ok.isEmpty()) request.deny();
                 else request.grant(ok.toArray(new String[0]));
+            }
+
+            @Override
+            public void onReceivedTitle(WebView view, String title) {
+                recordUrls();
             }
 
             @Override
@@ -298,7 +314,8 @@ public class QuadActivity extends Activity {
                     }
                 } else if (up && !okLongHandled) {
                     setAudio(selected);
-                    toast("Sound: pane " + (selected + 1));
+                    updateBorders();
+                    showLabel(selected);
                 }
                 return true;
 
@@ -350,6 +367,7 @@ public class QuadActivity extends Activity {
             if (idx < n) selected = idx;
         }
         updateBorders();
+        showLabel(selected);
     }
 
     private void toggleFullscreen() {
@@ -619,8 +637,116 @@ public class QuadActivity extends Activity {
 
     private void recordUrls() {
         String[] u = new String[webs.size()];
-        for (int i = 0; i < webs.size(); i++) u[i] = webs.get(i).getUrl();
+        String[] t = new String[webs.size()];
+        for (int i = 0; i < webs.size(); i++) {
+            u[i] = webs.get(i).getUrl();
+            t[i] = webs.get(i).getTitle();
+        }
         paneUrls = u;
+        paneTitles = t;
+    }
+
+    /** Live picture of the grid for the remote's tile map. */
+    static JSONObject stateJson() {
+        JSONObject s = new JSONObject();
+        QuadActivity a = current;
+        try {
+            org.json.JSONArray panes = new org.json.JSONArray();
+            if (a != null) {
+                String[] u = a.paneUrls, t = a.paneTitles;
+                for (int i = 0; i < u.length; i++) {
+                    JSONObject p = new JSONObject();
+                    p.put("url", u[i] == null ? "" : u[i]);
+                    p.put("title", i < t.length && t[i] != null ? t[i] : "");
+                    panes.put(p);
+                }
+                s.put("selected", a.selected);
+                s.put("audio", a.audio);
+                s.put("fullscreen", a.fullscreen);
+                s.put("pointer", a.pointerMode);
+            }
+            s.put("panes", panes);
+        } catch (Exception ignored) {
+        }
+        return s;
+    }
+
+    private static final String LINKS_JS =
+            "(function(){var out=[],seen={};document.querySelectorAll('a[href]').forEach(function(a){"
+            + "var h=a.href;if(!h||h.indexOf('http')!==0||seen[h])return;"
+            + "var img=a.querySelector('img');"
+            + "var t=(a.getAttribute('aria-label')||a.title||a.innerText||(img&&img.alt)||'').trim().replace(/\\s+/g,' ');"
+            + "if(!t&&!img)return;seen[h]=1;"
+            + "out.push({url:h,title:t.slice(0,140),img:img?(img.currentSrc||img.src||''):''});});"
+            + "return JSON.stringify(out.slice(0,250));})()";
+
+    /** Links on a pane's current page (e.g. BowlTV channels), for browsing from the phone. */
+    static org.json.JSONArray pageLinks(int pane) throws Exception {
+        final QuadActivity a = current;
+        if (a == null) throw new Exception("Nothing is playing on the TV");
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        final String[] result = new String[1];
+        a.runOnUiThread(() -> {
+            if (a.webs.isEmpty()) {
+                done.countDown();
+                return;
+            }
+            int p = pane >= 0 && pane < a.webs.size() ? pane : a.selected;
+            a.webs.get(p).evaluateJavascript(LINKS_JS, v -> {
+                result[0] = v;
+                done.countDown();
+            });
+        });
+        if (!done.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new Exception("The page didn't answer");
+        if (result[0] == null) return new org.json.JSONArray();
+        Object o = new org.json.JSONTokener(result[0]).nextValue();
+        return o instanceof String ? new org.json.JSONArray((String) o) : new org.json.JSONArray();
+    }
+
+    // ---------- pane labels ----------
+
+    private final Runnable hideLabels = () -> {
+        for (android.widget.TextView l : labels) l.animate().alpha(0f).setDuration(250).start();
+    };
+
+    private android.widget.TextView makeLabel() {
+        android.widget.TextView l = new android.widget.TextView(this);
+        l.setTextColor(0xFFFFFFFF);
+        l.setTextSize(13);
+        l.setSingleLine(true);
+        l.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        l.setMaxWidth(dp(360));
+        l.setPadding(dp(10), dp(5), dp(12), dp(5));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xCC111418);
+        bg.setCornerRadius(dp(14));
+        l.setBackground(bg);
+        l.setAlpha(0f);
+        return l;
+    }
+
+    /** Briefly shows "2 · title" (and a speaker if it has the sound) on a pane. */
+    private void showLabel(int i) {
+        if (i < 0 || i >= labels.size() || webs.size() <= 1) return;
+        String t = i < paneTitles.length && paneTitles[i] != null && !paneTitles[i].isEmpty()
+                ? paneTitles[i] : hostOf(i < paneUrls.length ? paneUrls[i] : null);
+        android.widget.TextView l = labels.get(i);
+        l.setText((i + 1) + "  \u00B7  " + (i == audio ? "\uD83D\uDD0A  " : "") + t);
+        for (int k = 0; k < labels.size(); k++) if (k != i) labels.get(k).setAlpha(0f);
+        l.animate().cancel();
+        l.setAlpha(1f);
+        idle.removeCallbacks(hideLabels);
+        idle.postDelayed(hideLabels, 2500);
+    }
+
+    private static String hostOf(String url) {
+        if (url == null) return "";
+        try {
+            String h = android.net.Uri.parse(url).getHost();
+            return h == null ? url : h.replaceFirst("^www\\.", "");
+        } catch (Exception e) {
+            return url;
+        }
     }
 
     private void handleRemote(String action, int pane, String url) {
@@ -655,6 +781,13 @@ public class QuadActivity extends Activity {
         boolean valid = pane >= 0 && pane < webs.size();
         int target = valid ? pane : selected;
         switch (action) {
+            case "select":
+                selected = target;
+                if (fullscreen) {
+                    applyLayout();
+                    setAudio(target);
+                }
+                break;
             case "sound":
                 selected = target;
                 if (fullscreen) applyLayout();
@@ -709,6 +842,7 @@ public class QuadActivity extends Activity {
                 return;
         }
         updateBorders();
+        showLabel(selected);
     }
 
     private static int keyCodeFor(String name) {

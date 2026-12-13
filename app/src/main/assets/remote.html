@@ -3,303 +3,623 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#101418">
-<title>QuadView Remote</title>
+<meta name="theme-color" content="#0b0d10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="QuadView">
+<title>QuadView</title>
 <style>
-  :root { --bg:#101418; --card:#1a2027; --line:#2a323b; --text:#e8edf2; --muted:#9aa4ae; --blue:#2e9bff; --orange:#ff9f1a; --red:#e5484d; }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding:16px 16px 80px; max-width:720px; margin-inline:auto; }
-  h1 { font-size:22px; margin:4px 0 2px; }
-  h2 { font-size:15px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:24px 0 8px; }
-  .sub { color:var(--muted); font-size:14px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; }
-  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
-  textarea, input[type=text], select { width:100%; background:#0d1115; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:10px; font:15px/1.3 ui-monospace,Menlo,Consolas,monospace; }
-  textarea { min-height:52px; resize:vertical; word-break:break-all; }
-  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-  .row > * { flex:1 1 auto; }
-  button { background:#2a323b; color:var(--text); border:0; border-radius:8px; padding:11px 14px; font:600 15px system-ui,sans-serif; cursor:pointer; min-height:44px; }
-  button.primary { background:var(--blue); color:#fff; }
-  button.warn { background:var(--red); color:#fff; }
-  button.small { padding:8px 10px; min-height:38px; font-size:14px; flex:0 0 auto; }
-  .checks { display:flex; gap:16px; margin-top:10px; flex-wrap:wrap; }
-  .checks label { display:flex; gap:6px; align-items:center; margin:0; color:var(--text); font-size:14px; }
-  .pane-ctl { display:grid; grid-template-columns:auto 1fr 1fr 1fr 1fr; gap:6px; align-items:center; margin-bottom:6px; }
-  .pane-ctl span { color:var(--muted); font-size:14px; padding-right:4px; }
-  .preset { display:flex; gap:8px; align-items:center; padding:10px 0; border-top:1px solid var(--line); }
-  .preset:first-child { border-top:0; }
-  .preset .name { flex:1; min-width:0; }
-  .preset .name small { display:block; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  #toast { position:fixed; left:16px; right:16px; bottom:16px; max-width:688px; margin:auto; background:#222a33; border:1px solid var(--line); border-radius:10px; padding:12px 14px; opacity:0; transform:translateY(10px); transition:.2s; pointer-events:none; }
-  #toast.show { opacity:1; transform:none; }
-  #toast.bad { border-color:var(--red); }
-  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--muted); margin-right:6px; }
-  .dot.on { background:#3ddc84; }
+  :root {
+    --bg:#0b0d10; --s1:#14171c; --s2:#1c2027; --s3:#252a33; --line:rgba(255,255,255,.07);
+    --text:#eef1f5; --muted:#8b93a0; --dim:#5d6470; --accent:#4c9dff;
+    --live:#ff4d4f; --good:#3ddc84; --radius:14px;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; background:var(--bg); color:var(--text); }
+  body { font:15px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+         padding:calc(env(safe-area-inset-top) + 8px) 16px calc(env(safe-area-inset-bottom) + 90px); max-width:760px; margin:0 auto; }
+  button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; padding:0; }
+  input { font:inherit; color:var(--text); }
+  svg { width:20px; height:20px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:0 0 auto; }
+
+  .top { display:flex; align-items:center; gap:10px; padding:6px 0 14px; }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:650; font-size:19px; letter-spacing:-.01em; }
+  .mark { display:grid; grid-template-columns:1fr 1fr; gap:2px; width:20px; height:20px; }
+  .mark i { border-radius:2px; background:var(--accent); } .mark i:nth-child(2){opacity:.7} .mark i:nth-child(3){opacity:.5} .mark i:nth-child(4){opacity:.3}
+  .pill { margin-left:auto; display:flex; align-items:center; gap:7px; font-size:13px; color:var(--muted); background:var(--s1); padding:6px 11px; border-radius:99px; }
+  .dot { width:7px; height:7px; border-radius:50%; background:var(--dim); }
+  .dot.on { background:var(--good); box-shadow:0 0 0 3px rgba(61,220,132,.15); }
+  .iconbtn { width:38px; height:38px; display:grid; place-items:center; border-radius:50%; background:var(--s1); color:var(--muted); }
+
+  .map { position:relative; aspect-ratio:16/9; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr; gap:4px;
+         background:#000; border-radius:var(--radius); padding:4px; overflow:hidden; }
+  .tile { position:relative; border-radius:10px; overflow:hidden; background:var(--s2); text-align:left; display:flex; flex-direction:column; justify-content:flex-end;
+          padding:8px 9px; min-width:0; outline:2px solid transparent; outline-offset:-2px; transition:outline-color .15s, transform .15s, opacity .15s; }
+  .tile:active { transform:scale(.98); }
+  .tile.sel { outline-color:var(--accent); }
+  .tile .bg { position:absolute; inset:0; background-size:cover; background-position:center; }
+  .tile .bg::after { content:""; position:absolute; inset:0; background:linear-gradient(to top, rgba(0,0,0,.85), rgba(0,0,0,.1) 60%); }
+  .tile .letter { position:absolute; inset:0; display:grid; place-items:center; font-size:72px; font-weight:800; color:rgba(255,255,255,.14); padding-bottom:18%; }
+  .tile .t { position:relative; font-size:12px; font-weight:600; line-height:1.25; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .tile .h { position:relative; font-size:11px; color:rgba(255,255,255,.65); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tile .num { position:absolute; top:7px; left:8px; font-size:11px; font-weight:700; background:rgba(0,0,0,.55); border-radius:6px; padding:1px 6px; }
+  .tile .snd { position:absolute; top:6px; right:7px; background:rgba(0,0,0,.55); border-radius:6px; padding:2px 4px; display:flex; }
+  .tile .snd svg { width:14px; height:14px; }
+  .tile.empty { background:transparent; border:1.5px dashed var(--s3); align-items:center; justify-content:center; color:var(--dim); font-size:13px; gap:4px; }
+  .tile.empty.sel { outline-color:var(--accent); color:var(--accent); }
+  .map.full .tile:not(.sel) { opacity:.35; }
+
+  .actions { display:flex; gap:5px; margin:10px 0 4px; overflow-x:auto; scrollbar-width:none; }
+  .actions::-webkit-scrollbar { display:none; }
+  .act { flex:1 1 0; min-width:40px; display:flex; flex-direction:column; align-items:center; gap:4px; padding:9px 2px 7px; border-radius:12px; background:var(--s1); color:var(--text); font-size:11px; white-space:nowrap; }
+  .act:active { background:var(--s2); }
+  .act.on { color:var(--accent); }
+  .act[disabled] { opacity:.35; pointer-events:none; }
+
+  .searchwrap { position:sticky; top:0; z-index:5; background:linear-gradient(var(--bg) 85%, transparent); padding:14px 0 8px; }
+  .search { display:flex; align-items:center; gap:8px; background:var(--s1); border-radius:12px; padding:0 6px 0 12px; height:46px; border:1px solid var(--line); }
+  .search:focus-within { border-color:rgba(76,157,255,.5); }
+  .search input { flex:1; background:none; border:0; outline:0; height:100%; font-size:16px; min-width:0; -webkit-appearance:none; }
+  .search input::-webkit-search-cancel-button { display:none; }
+  .search input::placeholder { color:var(--dim); }
+  .search .x { width:30px; height:30px; display:none; place-items:center; color:var(--muted); border-radius:50%; }
+  .search .x svg { width:16px; height:16px; }
+  .search.has .x { display:grid; }
+  .target { display:flex; align-items:center; gap:6px; margin-top:8px; font-size:12.5px; color:var(--muted); }
+  .seg { display:flex; background:var(--s1); border-radius:9px; padding:2px; }
+  .seg button { width:30px; height:26px; border-radius:7px; font-size:13px; font-weight:600; color:var(--muted); }
+  .seg button.on { background:var(--s3); color:var(--text); }
+  .chips { display:flex; gap:6px; overflow-x:auto; scrollbar-width:none; margin-top:10px; }
+  .chips::-webkit-scrollbar { display:none; }
+  .chip { flex:0 0 auto; padding:6px 12px; border-radius:99px; background:var(--s1); color:var(--muted); font-size:13px; border:1px solid transparent; }
+  .chip.on { background:rgba(76,157,255,.14); color:var(--accent); border-color:rgba(76,157,255,.35); }
+  .chip.recent { display:flex; align-items:center; gap:6px; }
+  .chip.recent svg { width:13px; height:13px; }
+
+  h3 { font-size:13px; font-weight:600; color:var(--muted); margin:18px 2px 8px; display:flex; align-items:center; justify-content:space-between; }
+  h3 button { font-size:12.5px; color:var(--accent); font-weight:500; }
+  .row { display:flex; align-items:center; gap:12px; padding:8px 6px; border-radius:12px; cursor:pointer; }
+  .row:active { background:var(--s1); }
+  .thumb { width:96px; height:54px; border-radius:8px; background:var(--s2) center/cover no-repeat; flex:0 0 auto; position:relative; display:grid; place-items:center; font-weight:700; font-size:18px; overflow:hidden; }
+  .thumb .live { position:absolute; left:4px; bottom:4px; background:var(--live); color:#fff; font-size:9.5px; font-weight:700; padding:1px 5px; border-radius:4px; letter-spacing:.03em; }
+  .thumb .len { position:absolute; right:4px; bottom:4px; background:rgba(0,0,0,.75); font-size:10px; padding:1px 4px; border-radius:4px; }
+  .thumb.mini { display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr; gap:2px; padding:3px; background:#000; place-items:stretch; }
+  .thumb.mini i { border-radius:3px; background:var(--s3) center/cover; display:grid; place-items:center; font-style:normal; font-size:9px; font-weight:700; }
+  .meta { flex:1; min-width:0; }
+  .meta .t { font-size:14.5px; font-weight:550; line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .meta .s { font-size:12.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
+  .send { flex:0 0 auto; height:32px; min-width:44px; padding:0 10px; border-radius:99px; background:var(--s2); color:var(--text); font-size:12.5px; font-weight:600; display:flex; align-items:center; gap:4px; }
+  .send svg { width:14px; height:14px; }
+  .send.primary { background:var(--accent); color:#fff; }
+  .more { width:32px; height:32px; display:grid; place-items:center; color:var(--dim); border-radius:50%; flex:0 0 auto; }
+  .empty-note { color:var(--dim); font-size:13.5px; padding:10px 6px; }
+  .cards { display:flex; gap:10px; overflow-x:auto; scrollbar-width:none; padding:0 16px 4px; margin:0 -16px; scroll-snap-type:x proximity; }
+  .cards::-webkit-scrollbar { display:none; }
+  .card { flex:0 0 168px; scroll-snap-align:start; text-align:left; }
+  .card .thumb { width:168px; height:95px; border-radius:11px; }
+  .card .t { font-size:13.5px; font-weight:600; margin-top:7px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .card .s { font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .spinner { width:18px; height:18px; border:2px solid var(--s3); border-top-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite; margin:14px auto; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+
+  dialog { border:0; padding:0; background:var(--s1); color:var(--text); border-radius:20px 20px 0 0; width:100%; max-width:760px; margin:auto auto 0; max-height:88vh; }
+  dialog::backdrop { background:rgba(0,0,0,.55); }
+  .sheet { padding:10px 18px calc(env(safe-area-inset-bottom) + 18px); }
+  .grab { width:38px; height:4px; border-radius:2px; background:var(--s3); margin:0 auto 12px; }
+  .sheet h2 { font-size:17px; margin:4px 0 12px; }
+  .field { display:flex; gap:8px; align-items:center; background:var(--bg); border:1px solid var(--line); border-radius:11px; padding:0 6px 0 12px; height:44px; }
+  .field input { flex:1; background:none; border:0; outline:0; height:100%; min-width:0; font-size:16px; }
+  .btn { height:44px; padding:0 16px; border-radius:11px; background:var(--s3); font-weight:600; font-size:14.5px; }
+  .btn.primary { background:var(--accent); color:#fff; }
+  .btn.small { height:34px; padding:0 12px; font-size:13.5px; border-radius:9px; }
+  .btn.danger { color:var(--live); }
+  .keys { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
+  .group { border-top:1px solid var(--line); padding-top:14px; margin-top:16px; }
+  .group:first-of-type { border-top:0; margin-top:0; padding-top:0; }
+  .group .lbl { font-size:12.5px; color:var(--muted); margin-bottom:8px; }
+  .switch { display:flex; align-items:center; justify-content:space-between; padding:8px 0; font-size:14.5px; }
+  .switch input { width:44px; height:26px; appearance:none; -webkit-appearance:none; background:var(--s3); border-radius:99px; position:relative; transition:.2s; margin:0; }
+  .switch input::after { content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:#fff; transition:.2s; }
+  .switch input:checked { background:var(--accent); }
+  .switch input:checked::after { left:21px; }
+  .menu button { display:flex; width:100%; align-items:center; gap:12px; padding:13px 4px; font-size:15px; border-bottom:1px solid var(--line); }
+  .menu button:last-child { border-bottom:0; }
+
+  #toast { position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom) + 20px); transform:translate(-50%, 20px); background:var(--s3); color:var(--text);
+           padding:11px 16px; border-radius:12px; font-size:14px; opacity:0; transition:.2s; pointer-events:none; max-width:calc(100% - 32px); box-shadow:0 8px 30px rgba(0,0,0,.4); z-index:20; }
+  #toast.show { opacity:1; transform:translate(-50%, 0); }
+  #toast.bad { background:#3a1f22; }
 </style>
 </head>
 <body>
-  <h1>QuadView Remote</h1>
-  <div class="sub"><span id="dot" class="dot"></span><span id="tvstate">Checking the TV…</span></div>
 
-  <h2>Launch</h2>
-  <div class="card">
-    <div id="links"></div>
-    <div class="row" style="margin-top:10px">
-      <div style="flex:0 0 auto"><label for="audio" style="margin:0 0 4px">Sound from</label>
-        <select id="audio"><option value="0">Pane 1</option><option value="1">Pane 2</option><option value="2">Pane 3</option><option value="3">Pane 4</option></select>
-      </div>
-    </div>
-    <div class="checks">
-      <label><input type="checkbox" id="desktop"> Desktop site</label>
-      <label><input type="checkbox" id="videoOnly"> Video only</label>
-    </div>
-    <div class="row" style="margin-top:12px">
-      <button class="primary" id="launch">Launch on TV</button>
-      <button id="clear" class="small">Clear</button>
-    </div>
-    <label for="name">Save these links as a preset on the TV</label>
-    <div class="row">
-      <input type="text" id="name" placeholder="Preset name, e.g. Saturday league">
-      <button id="save" class="small">Save</button>
-    </div>
+<div class="top">
+  <div class="brand"><span class="mark"><i></i><i></i><i></i><i></i></span>QuadView</div>
+  <div class="pill"><span class="dot" id="dot"></span><span id="status">Connecting…</span></div>
+  <button class="iconbtn" id="moreBtn" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+</div>
+
+<div class="map" id="map"></div>
+<div class="actions" id="actions"></div>
+
+<div class="searchwrap">
+  <div class="search" id="searchBox">
+    <svg viewBox="0 0 24 24" style="color:var(--dim)"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" placeholder="Search or paste a link" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+    <button class="x" id="qx" aria-label="Clear"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
   </div>
+  <div class="target">Send to <div class="seg" id="seg"></div><span id="targetNote"></span></div>
+  <div class="chips" id="filters"></div>
+</div>
 
-  <h2>Now playing</h2>
-  <div class="card">
-    <div id="playing" class="sub">Nothing playing.</div>
-    <div class="row" style="margin-top:8px"><button id="copyPlaying" class="small">Copy these pages to the Launch boxes</button></div>
-  </div>
+<div id="content"></div>
 
-  <h2>Send one link to a pane</h2>
-  <div class="card">
-    <div class="sub">Replaces just that pane; the others keep playing. A pane number that isn't open yet gets added.</div>
-    <label for="oneUrl">Link</label>
-    <textarea id="oneUrl" placeholder="Paste a channel or video link"></textarea>
-    <div class="row" id="sendRow" style="margin-top:8px"></div>
-  </div>
-
-  <h2>Type on the TV</h2>
-  <div class="card">
-    <div class="sub">Click a field on the TV first (pointer or mouse), then type here. Goes to the selected pane.</div>
-    <div class="row" style="margin-top:8px">
-      <input type="password" id="typeText" placeholder="Text to type" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <button id="showType" class="small">Show</button>
-      <button id="sendType" class="small primary">Send</button>
-    </div>
-    <div class="row" id="keyRow" style="margin-top:8px"></div>
-  </div>
-
-  <h2>Controls</h2>
-  <div class="card" id="controls"></div>
-
-  <h2>Saved from phone</h2>
-  <div class="card" id="local"></div>
-
-  <h2>From GitHub (presets.json)</h2>
-  <div class="card" id="online"></div>
-
-  <h2>TV app</h2>
-  <div class="card">
-    <div id="appInfo" class="sub">Checking…</div>
-    <div class="row" style="margin-top:8px"><button id="update" class="small">Check for update and install</button></div>
-  </div>
-
-  <div id="toast"></div>
+<dialog id="sheet"><div class="sheet" id="sheetBody"></div></dialog>
+<div id="toast"></div>
 
 <script>
+'use strict';
 const $ = s => document.querySelector(s);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
+const ICON = {
+  sound: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
+  full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  grid: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
+  reload: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  links: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  type: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+  save: '<path d="M6 3h12v18l-6-4-6 4z"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  play: '<path d="M7 5v14l11-7z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+  dots: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'
+};
+const svg = name => '<svg viewBox="0 0 24 24">' + ICON[name] + '</svg>';
 
-// Link boxes
-const links = $('#links');
-for (let i = 0; i < 4; i++) {
-  const l = document.createElement('label');
-  l.textContent = 'Pane ' + (i + 1) + (i === 0 ? '' : ' (optional)');
-  l.htmlFor = 'u' + i;
-  const t = document.createElement('textarea');
-  t.id = 'u' + i;
-  t.placeholder = 'Paste a link (YouTube, BowlTV, …)';
-  t.autocapitalize = 'off'; t.spellcheck = false;
-  t.addEventListener('input', saveForm);
-  links.append(l, t);
+// ---------- helpers ----------
+const YT_ID = /(?:embed\/|[?&]v=|youtu\.be\/|\/live\/|\/shorts\/)([\w-]{11})/;
+function ytId(url) { const m = YT_ID.exec(url || ''); return m ? m[1] : null; }
+function ytThumb(url) { const id = ytId(url); return id ? 'https://i.ytimg.com/vi/' + id + '/mqdefault.jpg' : null; }
+function host(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return url || ''; } }
+function looksLikeUrl(s) { s = s.trim(); return /^https?:\/\//i.test(s) || (/^([\w-]+\.)+[a-z]{2,}(\/\S*)?$/i.test(s) && !/\s/.test(s)); }
+function hue(s) { let h = 0; for (const c of s || '') h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+function letterStyle(e, label) {
+  const h = hue(label);
+  e.style.background = 'linear-gradient(135deg, hsl(' + h + ',45%,30%), hsl(' + ((h + 40) % 360) + ',45%,18%))';
+  e.textContent = (label || '?').replace(/^www\./, '').charAt(0).toUpperCase();
 }
-
-function form() {
-  return {
-    panes: [0, 1, 2, 3].map(i => $('#u' + i).value.trim()).filter(Boolean),
-    audio: Number($('#audio').value),
-    desktopMode: $('#desktop').checked,
-    videoOnly: $('#videoOnly').checked
-  };
+function ago(t) {
+  if (!t) return ''; const s = (Date.now() - t) / 1000;
+  if (s < 60) return 'just now'; if (s < 3600) return Math.floor(s / 60) + 'm ago';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ago'; return Math.floor(s / 86400) + 'd ago';
 }
-function fill(p) {
-  for (let i = 0; i < 4; i++) $('#u' + i).value = (p.panes && p.panes[i]) || '';
-  $('#audio').value = String(p.audio || 0);
-  $('#desktop').checked = !!p.desktopMode;
-  $('#videoOnly').checked = !!p.videoOnly;
-  if (p.name) $('#name').value = p.name;
-  saveForm();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+function cleanTitle(t, url) {
+  t = (t || '').replace(/ - YouTube$/, '').trim();
+  return t && !/^https?:/.test(t) ? t : host(url);
 }
-function saveForm() { store.set('qv-form', Object.assign(form(), { name: $('#name').value })); }
-fill(store.get('qv-form', {}));
-window.scrollTo(0, 0);
-$('#name').addEventListener('input', saveForm);
-['#audio', '#desktop', '#videoOnly'].forEach(s => $(s).addEventListener('change', saveForm));
-
-// Talking to the TV
 let toastTimer;
 function toast(msg, bad) {
-  const t = $('#toast');
-  t.textContent = msg; t.className = 'show' + (bad ? ' bad' : '');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = '', 3500);
+  const t = $('#toast'); t.textContent = msg; t.className = 'show' + (bad ? ' bad' : '');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = '', 2800);
 }
-async function post(path, body) {
+async function api(path, body) {
   try {
-    const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const r = await fetch(path, body === undefined ? { cache: 'no-store' }
+      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.ok === false) { toast(j.error || ('Error ' + r.status), true); return null; }
     if (j.warning) toast(j.warning, true);
     return j;
-  } catch (e) { toast('Could not reach the TV. Is QuadView running?', true); return null; }
+  } catch (e) { toast('Can’t reach the TV', true); return null; }
 }
+const control = (action, pane, extra) => api('/api/control', Object.assign({ action, pane }, extra || {}));
 
-async function launch(p) {
-  if (!p.panes || !p.panes.length) { toast('Add at least one link', true); return; }
-  const j = await post('/api/launch', p);
-  if (j && !j.warning) toast('Launching ' + p.panes.length + (p.panes.length === 1 ? ' stream' : ' streams') + ' on the TV');
-  setTimeout(refresh, 1500);
-}
-$('#launch').onclick = () => launch(form());
-$('#clear').onclick = () => fill({ panes: [], audio: 0 });
-$('#save').onclick = async () => {
-  const name = $('#name').value.trim();
-  if (!name) { toast('Give the preset a name first', true); return; }
-  const p = Object.assign(form(), { name });
-  if (!p.panes.length) { toast('Add at least one link', true); return; }
-  if (await post('/api/save', p)) { toast('Saved "' + name + '" on the TV'); refresh(); }
-};
+// ---------- state ----------
+let grid = { panes: [], selected: 0, audio: 0, fullscreen: false };
+let playing = false, tvOpen = false, firstState = true;
+let target = 0;
+let lib = { online: [], local: [], history: [], layouts: [] };
+let filter = 'all';
+let pageLinks = null;
+const ytCache = {}; let ytTimer = null, ytLoading = false;
+const prefs = Object.assign({ desktopMode: false, videoOnly: false }, store.get('qv-prefs', {}));
 
-// Now-playing controls
-function control(action, pane) { post('/api/control', { action, pane }); }
-(function buildControls() {
-  const c = $('#controls');
+// ---------- TV map ----------
+function renderMap() {
+  const map = $('#map'); map.textContent = '';
+  map.classList.toggle('full', !!grid.fullscreen);
+  const panes = playing ? (grid.panes || []) : [];
   for (let i = 0; i < 4; i++) {
-    const row = document.createElement('div'); row.className = 'pane-ctl';
-    const s = document.createElement('span'); s.textContent = 'Pane ' + (i + 1);
-    row.append(s);
-    [['Sound', 'sound'], ['Full', 'full'], ['Pause', 'pause'], ['Reload', 'reload']].forEach(([label, action]) => {
-      const b = document.createElement('button'); b.className = 'small'; b.textContent = label;
-      b.onclick = () => control(action, i); row.append(b);
-    });
-    c.append(row);
+    const p = panes[i];
+    const b = el('button', 'tile' + (p ? '' : ' empty') + (i === target ? ' sel' : ''));
+    if (p) {
+      const thumb = ytThumb(p.url);
+      if (thumb) { const bg = el('div', 'bg'); bg.style.backgroundImage = 'url("' + thumb + '")'; b.append(bg); }
+      else { const l = el('div', 'letter'); letterStyle(l, host(p.url)); b.append(l, el('div', 'bg')); }
+      b.append(el('span', 'num', String(i + 1)));
+      if (i === grid.audio) { const s = el('span', 'snd'); s.innerHTML = svg('sound'); b.append(s); }
+      b.append(el('div', 't', p.url ? cleanTitle(p.title, p.url) : 'Loading…'), el('div', 'h', host(p.url)));
+      b.onclick = () => { setTarget(i); control('select', i); };
+    } else {
+      b.innerHTML = svg('plus'); b.append(el('span', null, 'Pane ' + (i + 1)));
+      b.onclick = () => { setTarget(i); $('#q').focus(); };
+    }
+    map.append(b);
   }
-  const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '8px';
-  const g = document.createElement('button'); g.textContent = 'Back to grid'; g.onclick = () => control('grid', -1);
-  const x = document.createElement('button'); x.textContent = 'Close streams'; x.className = 'warn'; x.onclick = () => control('close', -1);
-  row.append(g, x); c.append(row);
-})();
-
-// Send one link to a pane
-let playingPanes = [];
-(function buildSend() {
-  const row = $('#sendRow');
+  renderActions();
+}
+function renderActions() {
+  const a = $('#actions'); a.textContent = '';
+  const has = playing && grid.panes && target < grid.panes.length;
+  const btn = (icon, label, fn, opts) => {
+    const b = el('button', 'act' + (opts && opts.on ? ' on' : '')); b.innerHTML = svg(icon); b.append(el('span', null, label));
+    if (opts && opts.disabled) b.disabled = true; b.onclick = fn; a.append(b);
+  };
+  btn('sound', 'Sound', () => control('sound', target).then(refreshState), { disabled: !has, on: has && grid.audio === target });
+  if (grid.fullscreen) btn('grid', 'Grid', () => control('grid', -1).then(refreshState), { disabled: !playing });
+  else btn('full', 'Full', () => control('full', target).then(refreshState), { disabled: !has });
+  btn('pause', 'Pause', () => control('pause', target), { disabled: !has });
+  btn('reload', 'Reload', () => control('reload', target), { disabled: !has });
+  btn('links', 'On page', () => { setFilter('page'); document.querySelector('.searchwrap').scrollIntoView({ behavior: 'smooth' }); }, { disabled: !has });
+  btn('type', 'Type', openTypeSheet, { disabled: !playing });
+  btn('save', 'Save', openSaveSheet, { disabled: !playing });
+  btn('close', 'Close', () => control('close', -1).then(refreshState), { disabled: !playing });
+}
+function setTarget(i) {
+  target = i; renderMap(); renderSeg();
+  if (filter === 'page') { pageLinks = null; render(); }
+}
+function renderSeg() {
+  const s = $('#seg'); s.textContent = '';
   for (let i = 0; i < 4; i++) {
-    const b = document.createElement('button'); b.className = 'small primary'; b.textContent = 'Pane ' + (i + 1);
-    b.onclick = async () => {
-      const url = $('#oneUrl').value.trim();
-      if (!url) { toast('Paste a link first', true); return; }
-      if (await post('/api/control', { action: 'load', pane: i, url })) { toast('Sent to pane ' + (i + 1)); setTimeout(refresh, 2500); }
-    };
-    row.append(b);
+    const b = el('button', i === target ? 'on' : '', String(i + 1)); b.onclick = () => setTarget(i); s.append(b);
   }
-})();
-$('#copyPlaying').onclick = () => {
-  if (!playingPanes.length) { toast('Nothing playing', true); return; }
-  fill({ panes: playingPanes, audio: Number($('#audio').value), desktopMode: $('#desktop').checked, videoOnly: $('#videoOnly').checked, name: '' });
-  toast('Copied. Name it and tap Save to keep it.');
-};
-
-// Typing
-$('#showType').onclick = () => {
-  const t = $('#typeText'); const show = t.type === 'password';
-  t.type = show ? 'text' : 'password'; $('#showType').textContent = show ? 'Hide' : 'Show';
-};
-async function sendType() {
-  const t = $('#typeText'); if (!t.value) return;
-  if (await post('/api/control', { action: 'type', pane: -1, text: t.value })) { t.value = ''; toast('Typed on the TV'); }
-}
-$('#sendType').onclick = sendType;
-$('#typeText').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendType(); } });
-[['Tab', 'tab'], ['\u2191', 'up'], ['\u2193', 'down'], ['Enter', 'enter'], ['\u232B', 'backspace'], ['Clear', 'clear'], ['Esc', 'escape']].forEach(([label, key]) => {
-  const b = document.createElement('button'); b.className = 'small'; b.textContent = label;
-  b.onclick = () => post('/api/control', key === 'clear' ? { action: 'clear', pane: -1 } : { action: 'key', pane: -1, text: key });
-  $('#keyRow').append(b);
-});
-
-// App update
-$('#update').onclick = async () => {
-  if (await post('/api/update', {})) { toast('Checking for an update…'); setTimeout(refresh, 3000); setTimeout(refresh, 8000); }
-};
-
-// Preset lists
-function presetRow(p, isLocal) {
-  const row = document.createElement('div'); row.className = 'preset';
-  const name = document.createElement('div'); name.className = 'name';
-  name.textContent = p.name || 'Untitled';
-  const sm = document.createElement('small');
-  sm.textContent = (p.panes || []).length + ' pane(s) · ' + (p.panes || []).join('  ');
-  name.append(sm);
-  const go = document.createElement('button'); go.className = 'small primary'; go.textContent = 'Launch';
-  go.onclick = () => launch(p);
-  const edit = document.createElement('button'); edit.className = 'small'; edit.textContent = 'Edit';
-  edit.onclick = () => fill(Object.assign({}, p, { name: isLocal ? p.name : '' }));
-  row.append(name, go, edit);
-  if (isLocal) {
-    const del = document.createElement('button'); del.className = 'small warn'; del.textContent = 'Delete';
-    del.onclick = async () => {
-      if (!confirm('Delete "' + p.name + '" from the TV?')) return;
-      if (await post('/api/delete', { name: p.name })) { toast('Deleted'); refresh(); }
-    };
-    row.append(del);
-  }
-  return row;
-}
-function renderList(el, items, isLocal, empty) {
-  el.textContent = '';
-  if (!items || !items.length) {
-    const d = document.createElement('div'); d.className = 'sub'; d.textContent = empty; el.append(d); return;
-  }
-  items.forEach(p => el.append(presetRow(p, isLocal)));
+  const n = playing ? (grid.panes || []).length : 0;
+  $('#targetNote').textContent = !playing ? '· starts full screen' : target >= n ? '· adds a pane' : '';
 }
 
-async function refresh() {
+// ---------- sending ----------
+async function sendUrl(url) {
+  rememberSearch();
+  if (!playing) {
+    const j = await api('/api/launch', { panes: [url], audio: 0, desktopMode: prefs.desktopMode, videoOnly: prefs.videoOnly });
+    if (j && !j.warning) toast('Playing on the TV');
+  } else {
+    const j = await control('load', target, { url });
+    if (j && !j.warning) toast('Sent to pane ' + (target + 1));
+  }
+  setTimeout(refreshState, 1200); setTimeout(refreshAll, 4000);
+}
+async function playLayout(p) {
+  rememberSearch();
+  const j = await api('/api/launch', Object.assign({ desktopMode: prefs.desktopMode, videoOnly: prefs.videoOnly, audio: 0 }, p));
+  if (j && !j.warning) toast('Playing ' + (p.name || 'layout'));
+  setTimeout(refreshState, 1500);
+}
+
+// ---------- search ----------
+const FILTERS = [['all', 'All'], ['saved', 'Saved'], ['history', 'History'], ['youtube', 'YouTube'], ['live', 'Live'], ['page', 'On page']];
+function renderFilters() {
+  const f = $('#filters'); f.textContent = '';
+  FILTERS.forEach(([k, label]) => {
+    const b = el('button', 'chip' + (filter === k ? ' on' : ''), label);
+    b.onclick = () => setFilter(filter === k && k !== 'all' ? 'all' : k);
+    f.append(b);
+  });
+}
+function setFilter(k) { filter = k; if (k === 'page') pageLinks = null; renderFilters(); render(); scheduleYt(); }
+
+function recent() { return store.get('qv-recent', []); }
+function rememberSearch() {
+  const q = $('#q').value.trim(); if (!q || looksLikeUrl(q)) return;
+  store.set('qv-recent', [q].concat(recent().filter(x => x.toLowerCase() !== q.toLowerCase())).slice(0, 10));
+}
+function matches(q, ...fields) {
+  if (!q) return true;
+  const hay = fields.join(' ').toLowerCase();
+  return q.toLowerCase().split(/\s+/).every(w => hay.includes(w));
+}
+function scheduleYt() {
+  clearTimeout(ytTimer);
+  const q = $('#q').value.trim();
+  if (!q || looksLikeUrl(q) || !['all', 'youtube', 'live'].includes(filter)) return;
+  ytTimer = setTimeout(() => fetchYt(q, filter === 'live'), 550);
+}
+async function fetchYt(q, live) {
+  const key = (live ? 'L:' : 'A:') + q.toLowerCase();
+  if (ytCache[key]) { render(); return; }
+  ytLoading = true;
   try {
-    const r = await fetch('/api/state', { cache: 'no-store' });
-    const s = await r.json();
-    $('#dot').className = 'dot' + (s.tvOpen ? ' on' : '');
-    $('#tvstate').textContent = s.playing ? 'Streams playing on the TV'
-      : s.tvOpen ? 'QuadView is open on the TV' : 'QuadView is in the background: open it on the TV to launch';
-    playingPanes = (s.panes || []).filter(Boolean);
-    const pl = $('#playing'); pl.textContent = '';
-    if (!s.playing || !playingPanes.length) { pl.textContent = 'Nothing playing.'; }
-    else (s.panes || []).forEach((u, i) => {
-      const d = document.createElement('div'); d.style.cssText = 'padding:4px 0;word-break:break-all;color:var(--text)';
-      d.textContent = (i + 1) + '. ' + (u || '(loading)'); pl.append(d);
-    });
-    $('#appInfo').textContent = 'Installed: build ' + (s.build || '?') + (s.updateStatus ? ' \u00b7 ' + s.updateStatus : '');
-    renderList($('#local'), s.local, true, 'Nothing saved yet. Use "Save" above.');
-    renderList($('#online'), s.online, false, 'No presets in presets.json.');
-  } catch (e) {
-    $('#dot').className = 'dot';
-    $('#tvstate').textContent = 'Can’t reach the TV';
-  }
+    const r = await fetch('/api/yt?q=' + encodeURIComponent(q) + (live ? '&live=1' : ''), { cache: 'no-store' });
+    const j = await r.json();
+    ytCache[key] = j.results || [];
+  } catch (e) { ytCache[key] = []; }
+  ytLoading = false;
+  if ($('#q').value.trim() === q) render();
 }
-refresh();
-setInterval(refresh, 10000);
+async function loadPageLinks() {
+  if (!playing) { pageLinks = []; render(); return; }
+  const pane = Math.min(target, (grid.panes || []).length - 1);
+  pageLinks = 'loading'; render();
+  try {
+    const r = await fetch('/api/links?pane=' + pane, { cache: 'no-store' });
+    const j = await r.json();
+    pageLinks = j.links || [];
+  } catch (e) { pageLinks = []; }
+  render();
+}
+
+// ---------- rows ----------
+function thumbFor(url, img, label) {
+  const t = el('div', 'thumb');
+  const src = img || ytThumb(url);
+  if (src && /^https?:/.test(src)) t.style.backgroundImage = 'url("' + src.replace(/"/g, '%22') + '")';
+  else letterStyle(t, label || host(url));
+  return t;
+}
+function miniThumb(panes) {
+  const t = el('div', 'thumb mini');
+  const n = Math.min(Math.max(panes.length, 1), 4);
+  if (n === 1) { t.style.gridTemplateColumns = '1fr'; t.style.gridTemplateRows = '1fr'; }
+  else if (n === 2) t.style.gridTemplateRows = '1fr';
+  for (let i = 0; i < (n <= 2 ? n : 4); i++) {
+    const c = el('i'); const u = panes[i];
+    if (u) { const th = ytThumb(u); if (th) c.style.backgroundImage = 'url("' + th + '")'; else letterStyle(c, host(u)); }
+    else c.style.background = 'transparent';
+    t.append(c);
+  }
+  return t;
+}
+function sendButton() { const b = el('button', 'send'); b.innerHTML = svg('play'); b.append(el('span', null, playing ? String(target + 1) : 'Play')); return b; }
+function linkRow(o) {
+  const r = el('div', 'row');
+  const th = thumbFor(o.url, o.img, o.title);
+  if (o.live) th.append(el('span', 'live', 'LIVE')); else if (o.len) th.append(el('span', 'len', o.len));
+  const m = el('div', 'meta'); m.append(el('div', 't', o.title || host(o.url)), el('div', 's', o.sub || host(o.url)));
+  const b = sendButton();
+  const go = e => { e.stopPropagation(); sendUrl(o.url); };
+  b.onclick = go; r.onclick = go;
+  r.append(th, m, b);
+  return r;
+}
+function layoutRow(p, sub, menu) {
+  const r = el('div', 'row');
+  const m = el('div', 'meta'); m.append(el('div', 't', p.name || 'Layout'), el('div', 's', sub));
+  const b = el('button', 'send primary'); b.innerHTML = svg('play'); b.append(el('span', null, 'Play'));
+  b.onclick = e => { e.stopPropagation(); playLayout(p); };
+  r.onclick = () => playLayout(p);
+  r.append(miniThumb(p.panes || []), m, b);
+  if (menu) { const mb = el('button', 'more'); mb.innerHTML = svg('dots'); mb.onclick = e => { e.stopPropagation(); menu(); }; r.append(mb); }
+  return r;
+}
+function layoutCard(p, sub) {
+  const c = el('button', 'card');
+  c.append(miniThumb(p.panes || []), el('div', 't', p.name || 'Layout'), el('div', 's', sub));
+  c.onclick = () => playLayout(p);
+  return c;
+}
+function paneSummary(panes) { panes = panes || []; return panes.length + (panes.length === 1 ? ' pane' : ' panes') + ' · ' + [...new Set(panes.map(host))].join(', '); }
+function layoutName(panes) { return [...new Set((panes || []).map(host))].join(' + '); }
+function section(title, action) {
+  const h = el('h3'); h.append(el('span', null, title));
+  if (action) { const b = el('button', null, action[0]); b.onclick = action[1]; h.append(b); }
+  return h;
+}
+
+// ---------- main list ----------
+function allPresets() {
+  return (lib.local || []).map(p => Object.assign({ _local: true }, p))
+    .concat((lib.online || []).map(p => Object.assign({ _online: true }, p)));
+}
+function render() {
+  const c = $('#content'); c.textContent = '';
+  const q = $('#q').value.trim();
+  $('#searchBox').classList.toggle('has', !!q);
+
+  if (q && looksLikeUrl(q)) {
+    const url = /^https?:\/\//i.test(q) ? q : 'https://' + q;
+    c.append(section('Link'), linkRow({ url, title: ytId(url) ? 'YouTube video' : host(url), sub: url }));
+    return;
+  }
+
+  if (!q && filter === 'all') {
+    const rs = recent();
+    if (rs.length) {
+      c.append(section('Recent searches', ['Clear', () => { store.set('qv-recent', []); render(); }]));
+      const chips = el('div', 'chips'); chips.style.marginTop = '0';
+      rs.forEach(s => { const b = el('button', 'chip recent'); b.innerHTML = svg('clock'); b.append(el('span', null, s)); b.onclick = () => { $('#q').value = s; onQuery(); }; chips.append(b); });
+      c.append(chips);
+    }
+    const presets = allPresets();
+    if (presets.length) {
+      c.append(section('Saved layouts'));
+      const row = el('div', 'cards'); presets.forEach(p => row.append(layoutCard(p, paneSummary(p.panes)))); c.append(row);
+    }
+    const lays = (lib.layouts || []).slice(0, 8);
+    if (lays.length) {
+      c.append(section('Recent layouts'));
+      const row = el('div', 'cards'); lays.forEach(p => row.append(layoutCard({ panes: p.panes, name: layoutName(p.panes) }, ago(p.time)))); c.append(row);
+    }
+    const hist = (lib.history || []).slice(0, 12);
+    c.append(section('Recently played', hist.length ? ['Clear', clearHistory] : null));
+    if (hist.length) hist.forEach(h => c.append(linkRow({ url: h.url, title: cleanTitle(h.title, h.url), sub: host(h.url) + ' · ' + ago(h.time) })));
+    else c.append(el('div', 'empty-note', 'Links you play show up here.'));
+    return;
+  }
+
+  if (filter === 'all' || filter === 'saved') {
+    const ps = allPresets().filter(p => matches(q, p.name, (p.panes || []).join(' ')));
+    if (ps.length || filter === 'saved') {
+      c.append(section('Saved layouts'));
+      ps.forEach(p => c.append(layoutRow(p, (p._local ? 'Saved on TV' : 'presets.json') + ' · ' + paneSummary(p.panes),
+        p._local ? () => openPresetMenu(p) : null)));
+      if (!ps.length) c.append(el('div', 'empty-note', 'No saved layouts match.'));
+    }
+    if (filter === 'saved') {
+      const lays = (lib.layouts || []).filter(p => matches(q, (p.panes || []).join(' ')));
+      if (lays.length) { c.append(section('Recent layouts')); lays.forEach(p => c.append(layoutRow({ panes: p.panes, name: layoutName(p.panes) }, ago(p.time)))); }
+    }
+  }
+
+  if (filter === 'all' || filter === 'history') {
+    const hs = (lib.history || []).filter(h => matches(q, h.title, h.url));
+    const list = filter === 'all' ? hs.slice(0, 6) : hs;
+    if (list.length || filter === 'history') {
+      c.append(section('History', filter === 'history' && hs.length ? ['Clear', clearHistory] : null));
+      list.forEach(h => c.append(linkRow({ url: h.url, title: cleanTitle(h.title, h.url),
+        sub: host(h.url) + ' · ' + ago(h.time) + (h.count > 1 ? ' · played ' + h.count + '×' : '') })));
+      if (!list.length) c.append(el('div', 'empty-note', q ? 'Nothing in history matches.' : 'Nothing played yet.'));
+    }
+  }
+
+  if (filter === 'page') {
+    const pane = Math.min(target, Math.max(0, (grid.panes || []).length - 1));
+    c.append(section('Links on pane ' + (pane + 1), ['Refresh', loadPageLinks]));
+    if (pageLinks === null) { loadPageLinks(); return; }
+    if (pageLinks === 'loading') { c.append(el('div', 'spinner')); return; }
+    const ls = pageLinks.filter(l => matches(q, l.title, l.url));
+    ls.forEach(l => c.append(linkRow({ url: l.url, title: l.title || host(l.url), sub: l.url.replace(/^https?:\/\/(www\.)?/, ''), img: l.img })));
+    if (!ls.length) c.append(el('div', 'empty-note', playing ? 'No links found. Open a page with thumbnails (like the BowlTV home page) in this pane.' : 'Start something on the TV first.'));
+  }
+
+  if (q && ['all', 'youtube', 'live'].includes(filter)) {
+    const live = filter === 'live';
+    c.append(section(live ? 'Live on YouTube' : 'YouTube'));
+    const res = ytCache[(live ? 'L:' : 'A:') + q.toLowerCase()];
+    if (!res) c.append(el('div', 'spinner'));
+    else if (!res.length) c.append(el('div', 'empty-note', 'No YouTube results.'));
+    else res.forEach(v => c.append(linkRow({ url: v.url, title: v.title, img: v.thumb, live: v.live, len: v.length,
+      sub: [v.channel, v.live ? 'Live now' : v.views].filter(Boolean).join(' · ') })));
+  }
+  if (!q && (filter === 'youtube' || filter === 'live')) c.append(el('div', 'empty-note', 'Type to search YouTube.'));
+}
+function onQuery() { render(); scheduleYt(); }
+
+// ---------- sheets ----------
+const sheet = $('#sheet'), sheetBody = $('#sheetBody');
+function openSheet(build) {
+  sheetBody.textContent = ''; sheetBody.append(el('div', 'grab')); build(sheetBody);
+  if (!sheet.open) sheet.showModal();
+}
+sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close(); });
+
+function openSaveSheet() {
+  openSheet(b => {
+    b.append(el('h2', null, 'Save this layout'));
+    const f = el('div', 'field'); const i = el('input'); i.placeholder = 'Name, e.g. PBA Sunday'; i.enterKeyHint = 'done';
+    const s = el('button', 'btn primary small', 'Save'); f.append(i, s); b.append(f);
+    b.append(el('div', 'empty-note', paneSummary((grid.panes || []).map(p => p.url))));
+    const save = async () => {
+      const name = i.value.trim(); if (!name) { i.focus(); return; }
+      const p = { name, panes: (grid.panes || []).map(p => p.url).filter(Boolean), audio: grid.audio || 0, desktopMode: prefs.desktopMode, videoOnly: prefs.videoOnly };
+      if (await api('/api/save', p)) { sheet.close(); toast('Saved “' + name + '”'); refreshAll(); }
+    };
+    s.onclick = save; i.onkeydown = e => { if (e.key === 'Enter') save(); };
+    setTimeout(() => i.focus(), 50);
+  });
+}
+function openTypeSheet() {
+  openSheet(b => {
+    b.append(el('h2', null, 'Type on the TV'));
+    b.append(el('div', 'empty-note', 'Click a field on the TV first. Text goes to pane ' + ((grid.selected || 0) + 1) + '.'));
+    const f = el('div', 'field'); const i = el('input'); i.type = 'password'; i.placeholder = 'Text'; i.autocapitalize = 'off'; i.autocomplete = 'off';
+    const show = el('button', 'btn small', 'Show'); const send = el('button', 'btn primary small', 'Send');
+    show.onclick = () => { const s = i.type === 'password'; i.type = s ? 'text' : 'password'; show.textContent = s ? 'Hide' : 'Show'; };
+    const go = async () => { if (!i.value) return; if (await control('type', -1, { text: i.value })) { i.value = ''; toast('Typed'); } };
+    send.onclick = go; i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+    f.append(i, show, send); b.append(f);
+    const k = el('div', 'keys');
+    [['Tab', 'tab'], ['↑', 'up'], ['↓', 'down'], ['Enter', 'enter'], ['⌫', 'backspace'], ['Clear', 'clear'], ['Esc', 'escape']].forEach(([l, key]) => {
+      const kb = el('button', 'btn small', l);
+      kb.onclick = () => key === 'clear' ? control('clear', -1) : control('key', -1, { text: key });
+      k.append(kb);
+    });
+    b.append(k);
+  });
+}
+function openPresetMenu(p) {
+  openSheet(b => {
+    b.append(el('h2', null, p.name));
+    const m = el('div', 'menu');
+    const play = el('button'); play.innerHTML = svg('play'); play.append(el('span', null, 'Play'));
+    play.onclick = () => { sheet.close(); playLayout(p); };
+    const del = el('button'); del.innerHTML = svg('trash'); del.append(el('span', null, 'Delete')); del.style.color = 'var(--live)';
+    del.onclick = async () => { if (await api('/api/delete', { name: p.name })) { sheet.close(); toast('Deleted'); refreshAll(); } };
+    m.append(play, del); b.append(m);
+  });
+}
+let lastBuild = '', lastUpdate = '';
+function openMore() {
+  openSheet(b => {
+    b.append(el('h2', null, 'Settings'));
+    const g1 = el('div', 'group'); g1.append(el('div', 'lbl', 'When launching'));
+    [['desktopMode', 'Desktop version of sites'], ['videoOnly', 'Video fills the pane']].forEach(([k, label]) => {
+      const row = el('label', 'switch'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = !!prefs[k];
+      cb.onchange = () => { prefs[k] = cb.checked; store.set('qv-prefs', prefs); };
+      row.append(el('span', null, label), cb); g1.append(row);
+    });
+    const g2 = el('div', 'group'); g2.append(el('div', 'lbl', 'TV app'));
+    const info = el('div', null, 'Build ' + (lastBuild || '?') + (lastUpdate ? ' · ' + lastUpdate : '')); info.style.fontSize = '14px'; info.id = 'updInfo';
+    const ub = el('button', 'btn small', 'Check for update'); ub.style.marginTop = '10px';
+    ub.onclick = async () => { if (await api('/api/update', {})) { toast('Checking for an update…'); setTimeout(refreshState, 3000); setTimeout(refreshState, 9000); } };
+    g2.append(info, ub);
+    const g3 = el('div', 'group'); g3.append(el('div', 'lbl', 'History'));
+    const cb = el('button', 'btn small danger', 'Clear history and recent layouts'); cb.onclick = clearHistory; g3.append(cb);
+    b.append(g1, g2, g3);
+  });
+}
+async function clearHistory() {
+  if (!confirm('Clear played history and recent layouts on the TV?')) return;
+  if (await api('/api/history/clear', {})) { toast('History cleared'); refreshAll(); }
+}
+
+// ---------- refresh ----------
+async function refreshState() {
+  try {
+    const r = await fetch('/api/state', { cache: 'no-store' }); const s = await r.json();
+    tvOpen = !!s.tvOpen; playing = !!s.playing;
+    grid = Object.assign({ panes: [], selected: 0, audio: 0, fullscreen: false }, s.grid || {});
+    if (firstState && playing) target = grid.selected || 0;
+    firstState = false;
+    lastBuild = s.build; lastUpdate = s.updateStatus || '';
+    const ui = document.getElementById('updInfo'); if (ui) ui.textContent = 'Build ' + lastBuild + (lastUpdate ? ' · ' + lastUpdate : '');
+    $('#dot').className = 'dot' + (tvOpen ? ' on' : '');
+    const n = (grid.panes || []).length;
+    $('#status').textContent = playing ? n + (n === 1 ? ' stream' : ' streams') : tvOpen ? 'Ready' : 'Open on TV';
+  } catch (e) {
+    $('#dot').className = 'dot'; $('#status').textContent = 'Offline';
+  }
+  renderMap(); renderSeg();
+}
+async function refreshAll() {
+  try { const r = await fetch('/api/library', { cache: 'no-store' }); lib = await r.json(); } catch (e) {}
+  render();
+}
+
+$('#q').addEventListener('input', onQuery);
+$('#q').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const q = $('#q').value.trim();
+  if (!q) return;
+  if (looksLikeUrl(q)) { sendUrl(/^https?:\/\//i.test(q) ? q : 'https://' + q); }
+  else { rememberSearch(); clearTimeout(ytTimer); if (['all', 'youtube', 'live'].includes(filter)) fetchYt(q, filter === 'live'); }
+  $('#q').blur();
+});
+$('#qx').onclick = () => { $('#q').value = ''; onQuery(); $('#q').focus(); };
+$('#moreBtn').onclick = openMore;
+renderFilters(); renderSeg(); renderMap(); render();
+refreshState(); refreshAll();
+setInterval(refreshState, 3000);
+setInterval(refreshAll, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshState(); refreshAll(); } });
 </script>
 </body>
 </html>

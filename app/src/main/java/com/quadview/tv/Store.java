@@ -74,6 +74,86 @@ final class Store {
         prefs(c).edit().putString("local_presets", out.toString()).apply();
     }
 
+    // ---------- automatic history ----------
+
+    private static final int MAX_HISTORY = 150;
+    private static final int MAX_LAYOUTS = 20;
+
+    static JSONArray history(Context c) {
+        try {
+            return new JSONArray(prefs(c).getString("history", "[]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    static JSONArray layouts(Context c) {
+        try {
+            return new JSONArray(prefs(c).getString("layouts", "[]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    /** Remembers a page a pane played (most recent first, no duplicates). */
+    static synchronized void recordVisit(Context c, String url, String title) {
+        if (url == null || !url.startsWith("http")) return;
+        String lower = url.toLowerCase(java.util.Locale.US);
+        if (lower.contains("login") || lower.contains("signin") || lower.contains("sign-in")
+                || lower.contains("/auth") || lower.contains("accounts.google")) return;
+        try {
+            JSONArray old = history(c), out = new JSONArray();
+            JSONObject entry = new JSONObject();
+            int count = 1;
+            String keepTitle = title;
+            for (int i = 0; i < old.length(); i++) {
+                JSONObject o = old.getJSONObject(i);
+                if (o.optString("url").equals(url)) {
+                    count = o.optInt("count", 1) + 1;
+                    if (keepTitle == null || keepTitle.isEmpty() || keepTitle.startsWith("http")) {
+                        keepTitle = o.optString("title");
+                    }
+                }
+            }
+            entry.put("url", url);
+            entry.put("title", keepTitle == null ? "" : keepTitle);
+            entry.put("time", System.currentTimeMillis());
+            entry.put("count", count);
+            out.put(entry);
+            for (int i = 0; i < old.length() && out.length() < MAX_HISTORY; i++) {
+                JSONObject o = old.getJSONObject(i);
+                if (!o.optString("url").equals(url)) out.put(o);
+            }
+            prefs(c).edit().putString("history", out.toString()).apply();
+        } catch (JSONException ignored) {
+        }
+    }
+
+    /** Remembers a grid that was launched, for "Recent layouts". */
+    static synchronized void recordLayout(Context c, String[] urls) {
+        try {
+            JSONArray panes = new JSONArray();
+            for (String u : urls) panes.put(u);
+            String key = panes.toString();
+            JSONArray old = layouts(c), out = new JSONArray();
+            JSONObject entry = new JSONObject();
+            entry.put("panes", panes);
+            entry.put("time", System.currentTimeMillis());
+            out.put(entry);
+            for (int i = 0; i < old.length() && out.length() < MAX_LAYOUTS; i++) {
+                JSONObject o = old.getJSONObject(i);
+                JSONArray p = o.optJSONArray("panes");
+                if (p != null && !p.toString().equals(key)) out.put(o);
+            }
+            prefs(c).edit().putString("layouts", out.toString()).apply();
+        } catch (JSONException ignored) {
+        }
+    }
+
+    static synchronized void clearHistory(Context c) {
+        prefs(c).edit().putString("history", "[]").putString("layouts", "[]").apply();
+    }
+
     /** Builds the intent that opens a preset's grid, or null if it has no links. */
     static Intent intentFor(Context c, JSONObject cfg, JSONObject p) {
         JSONArray panes = p.optJSONArray("panes");

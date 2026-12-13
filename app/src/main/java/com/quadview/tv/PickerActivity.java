@@ -2,10 +2,19 @@ package com.quadview.tv;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.TextUtils;
+import android.util.LruCache;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -14,18 +23,40 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-/** Home screen: presets from GitHub, presets saved from the phone, and the remote address. */
+/** TV home screen: rows of cards (recent layouts, saved layouts, recently played, tools). */
 public class PickerActivity extends Activity {
 
     static volatile PickerActivity current;
 
-    private LinearLayout list;
+    private static final int BG = 0xFF0B0D10;
+    private static final int SURFACE = 0xFF171B21;
+    private static final int TEXT = 0xFFEEF1F5;
+    private static final int MUTED = 0xFF8B93A0;
+    private static final int CAPTION = 0xFFC9CED6;
+    private static final int ACCENT = 0xFF4C9DFF;
+
+    private static final Pattern YT = Pattern.compile(
+            "(?:embed/|[?&]v=|youtu\\.be/|/live/|/shorts/)([A-Za-z0-9_-]{11})");
+
+    private static final LruCache<String, Bitmap> IMAGES = new LruCache<>(60);
+    private static final ExecutorService LOADER = Executors.newFixedThreadPool(3);
+
+    private LinearLayout rowsBox;
     private TextView status;
-    private TextView remote;
+    private TextView remoteChip;
     private String source = "built-in";
+    private int latestBuild = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -33,42 +64,36 @@ public class PickerActivity extends Activity {
         current = this;
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFF101418);
+        scroll.setBackgroundColor(BG);
+        scroll.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(48), dp(32), dp(48), dp(32));
+        root.setPadding(dp(56), dp(32), 0, dp(40));
 
-        TextView title = new TextView(this);
-        title.setText("QuadView");
-        title.setTextSize(32);
-        title.setTextColor(0xFFFFFFFF);
+        // Header: logo + name, phone remote address on the right
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(0, 0, dp(56), 0);
+        header.addView(logo(), new LinearLayout.LayoutParams(dp(26), dp(26)));
+        TextView title = text("QuadView", 28, TEXT, true);
+        title.setPadding(dp(14), 0, 0, 0);
+        header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        remoteChip = text("", 14, MUTED, false);
+        remoteChip.setPadding(dp(16), dp(8), dp(16), dp(8));
+        remoteChip.setBackground(rounded(SURFACE, dp(18)));
+        header.addView(remoteChip);
 
-        remote = new TextView(this);
-        remote.setTextSize(18);
-        remote.setTextColor(0xFF2E9BFF);
-        remote.setPadding(0, dp(6), 0, 0);
+        status = text("", 13, MUTED, false);
+        status.setPadding(0, dp(6), dp(56), 0);
 
-        status = new TextView(this);
-        status.setTextSize(14);
-        status.setTextColor(0xFF9AA4AE);
-        status.setPadding(0, dp(4), 0, dp(8));
+        rowsBox = new LinearLayout(this);
+        rowsBox.setOrientation(LinearLayout.VERTICAL);
 
-        TextView help = new TextView(this);
-        help.setText("In the grid: arrows pick a pane · OK = sound to that pane · hold OK = full screen · "
-                + "Menu = pointer mode (click, sign in) · Play/Pause = pause pane · Back = exit");
-        help.setTextSize(13);
-        help.setTextColor(0xFF6E7781);
-        help.setPadding(0, 0, 0, dp(8));
-
-        list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-
-        root.addView(title);
-        root.addView(remote);
+        root.addView(header);
         root.addView(status);
-        root.addView(help);
-        root.addView(list);
+        root.addView(rowsBox);
         scroll.addView(root);
         setContentView(scroll);
 
@@ -83,9 +108,9 @@ public class PickerActivity extends Activity {
         super.onResume();
         QuadViewApp.visible++;
         String ip = Store.localIp();
-        remote.setText(ip == null
-                ? "Phone remote: connect the TV to your network"
-                : "Phone remote: http://" + ip + ":" + RemoteServer.PORT);
+        remoteChip.setText(ip == null ? "Phone remote: no network"
+                : "Phone remote  ·  " + ip + ":" + RemoteServer.PORT);
+        rebuild(); // pick up history from the grid you just left
     }
 
     @Override
@@ -100,10 +125,11 @@ public class PickerActivity extends Activity {
         super.onDestroy();
     }
 
+    // ---------- data ----------
+
     private void fetchRemote() {
         final String base = getString(R.string.presets_url);
         if (base == null || base.trim().isEmpty()) return;
-        status.setText("Presets: " + source + " · updating…");
         new Thread(() -> {
             try {
                 String url = base + (base.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
@@ -122,93 +148,9 @@ public class PickerActivity extends Activity {
                 });
             } catch (Exception e) {
                 final String msg = e.getMessage();
-                runOnUiThread(() -> {
-                    rebuild();
-                    status.setText(status.getText() + " · online update failed (" + msg + ")");
-                });
+                runOnUiThread(() -> status.setText("Presets: " + source + " (online update failed: " + msg + ")"));
             }
         }).start();
-    }
-
-    /** Redraws the button list from stored presets. */
-    void rebuild() {
-        View focused = getCurrentFocus();
-        CharSequence focusedText = focused instanceof Button ? ((Button) focused).getText() : null;
-
-        final JSONObject cfg = Store.onlineConfig(this);
-        list.removeAllViews();
-        Button first = null, refocus = null;
-
-        JSONArray online = cfg.optJSONArray("presets");
-        int onlineCount = online == null ? 0 : online.length();
-        for (int i = 0; i < onlineCount; i++) {
-            JSONObject p = online.optJSONObject(i);
-            if (p == null) continue;
-            Button b = presetButton(cfg, p, "Preset " + (i + 1));
-            list.addView(b);
-            if (first == null) first = b;
-            if (focusedText != null && focusedText.equals(b.getText())) refocus = b;
-        }
-
-        JSONArray local = Store.localPresets(this);
-        if (local.length() > 0) {
-            list.addView(sectionLabel("Saved from phone"));
-            for (int i = 0; i < local.length(); i++) {
-                JSONObject p = local.optJSONObject(i);
-                if (p == null) continue;
-                Button b = presetButton(cfg, p, "Saved " + (i + 1));
-                list.addView(b);
-                if (first == null) first = b;
-                if (focusedText != null && focusedText.equals(b.getText())) refocus = b;
-            }
-        }
-
-        list.addView(sectionLabel("More"));
-        final String loginUrl = cfg.optString("loginUrl", "");
-        if (!loginUrl.isEmpty()) {
-            Button login = makeButton("Sign in / browse  (" + loginUrl + ")");
-            login.setOnClickListener(v -> {
-                Intent i = new Intent(this, QuadActivity.class);
-                i.putExtra("urls", new String[]{loginUrl});
-                i.putExtra("login", true);
-                i.putExtra("desktop", cfg.optBoolean("desktopMode", false));
-                startActivity(i);
-            });
-            list.addView(login);
-            if (first == null) first = login;
-        }
-
-        Button update = makeButton(updateLabel());
-        update.setOnClickListener(v -> {
-            Updater.updateInBackground(this);
-            pollUpdateStatus(0);
-        });
-        list.addView(update);
-
-        Button reload = makeButton("Reload presets");
-        reload.setOnClickListener(v -> fetchRemote());
-        list.addView(reload);
-        if (first == null) first = reload;
-
-        status.setText("Presets: " + source + " · " + onlineCount + " online, "
-                + local.length() + " saved from phone");
-        if (latestBuild > Updater.currentBuild(this)) {
-            // Put the update button first so it's easy to find
-            list.removeView(update);
-            list.addView(update, 0);
-            if (refocus == null) refocus = update;
-        }
-        if (refocus != null) refocus.requestFocus();
-        else if (focusedText == null) first.requestFocus();
-    }
-
-    private int latestBuild = 0;
-
-    private String updateLabel() {
-        int cur = Updater.currentBuild(this);
-        return latestBuild > cur
-                ? "Update available: build " + latestBuild + " (you have " + cur + "). Install"
-                : "Check for app update (build " + cur + ")";
     }
 
     private void checkForUpdate() {
@@ -237,38 +179,359 @@ public class PickerActivity extends Activity {
         }, 1000);
     }
 
-    private Button presetButton(JSONObject cfg, JSONObject p, String fallbackName) {
-        JSONArray panes = p.optJSONArray("panes");
-        int n = panes == null ? 0 : Math.min(panes.length(), 4);
-        Button b = makeButton(p.optString("name", fallbackName)
-                + "   (" + n + (n == 1 ? " pane)" : " panes)"));
-        b.setOnClickListener(v -> {
-            Intent i = Store.intentFor(this, cfg, p);
-            if (i != null) startActivity(i);
-        });
-        return b;
+    // ---------- screen ----------
+
+    /** Redraws all rows, keeping focus on the same card when possible. */
+    void rebuild() {
+        View f = getCurrentFocus();
+        Object focusedKey = f == null ? null : f.getTag();
+
+        final JSONObject cfg = Store.onlineConfig(this);
+        rowsBox.removeAllViews();
+        List<View> cards = new ArrayList<>();
+
+        int cur = Updater.currentBuild(this);
+        if (latestBuild > cur) {
+            View u = toolCard("⬇", "Update available", "Build " + latestBuild + " · you have " + cur,
+                    "tool:update", v -> {
+                        Updater.updateInBackground(this);
+                        pollUpdateStatus(0);
+                    });
+            addRow("New version", single(u), cards);
+        }
+
+        // Continue: recent layouts
+        JSONArray lays = Store.layouts(this);
+        LinearLayout recentRow = cardRow();
+        for (int i = 0; i < lays.length() && i < 10; i++) {
+            JSONObject l = lays.optJSONObject(i);
+            if (l == null) continue;
+            JSONArray panes = l.optJSONArray("panes");
+            JSONObject p = new JSONObject();
+            try {
+                p.put("panes", panes);
+            } catch (Exception ignored) {
+            }
+            recentRow.addView(layoutCard(cfg, p, hostsOf(panes), ago(l.optLong("time")), "recent:" + panes));
+        }
+        addRow("Continue", recentRow, cards);
+
+        // Saved layouts: from phone first, then presets.json
+        LinearLayout savedRow = cardRow();
+        JSONArray local = Store.localPresets(this);
+        for (int i = 0; i < local.length(); i++) {
+            JSONObject p = local.optJSONObject(i);
+            if (p != null) savedRow.addView(layoutCard(cfg, p, p.optString("name", "Saved"),
+                    paneCount(p.optJSONArray("panes")) + " · saved from phone", "saved:" + p.optString("name")));
+        }
+        JSONArray online = cfg.optJSONArray("presets");
+        int onlineCount = online == null ? 0 : online.length();
+        for (int i = 0; i < onlineCount; i++) {
+            JSONObject p = online.optJSONObject(i);
+            if (p != null) savedRow.addView(layoutCard(cfg, p, p.optString("name", "Preset " + (i + 1)),
+                    paneCount(p.optJSONArray("panes")) + " · presets.json", "preset:" + i));
+        }
+        addRow("Saved layouts", savedRow, cards);
+
+        // Recently played single links
+        JSONArray hist = Store.history(this);
+        LinearLayout histRow = cardRow();
+        for (int i = 0; i < hist.length() && i < 12; i++) {
+            JSONObject h = hist.optJSONObject(i);
+            if (h == null) continue;
+            String url = h.optString("url");
+            JSONObject p = new JSONObject();
+            try {
+                p.put("panes", new JSONArray().put(url));
+            } catch (Exception ignored) {
+            }
+            String t = h.optString("title", "").replace(" - YouTube", "").trim();
+            if (t.isEmpty() || t.startsWith("http")) t = host(url);
+            histRow.addView(layoutCard(cfg, p, t, host(url) + " · " + ago(h.optLong("time")), "hist:" + url));
+        }
+        addRow("Recently played", histRow, cards);
+
+        // Tools
+        LinearLayout tools = cardRow();
+        final String loginUrl = cfg.optString("loginUrl", "");
+        if (!loginUrl.isEmpty()) {
+            tools.addView(toolCard("→", "Sign in / browse", host(loginUrl), "tool:login", v -> {
+                Intent i = new Intent(this, QuadActivity.class);
+                i.putExtra("urls", new String[]{loginUrl});
+                i.putExtra("login", true);
+                i.putExtra("desktop", cfg.optBoolean("desktopMode", false));
+                startActivity(i);
+            }));
+        }
+        if (latestBuild <= cur) {
+            tools.addView(toolCard("⬇", "Check for update", "Build " + cur, "tool:update", v -> {
+                Updater.updateInBackground(this);
+                pollUpdateStatus(0);
+            }));
+        }
+        tools.addView(toolCard("↻", "Reload presets", "From GitHub", "tool:reload", v -> {
+            status.setText("Updating presets…");
+            fetchRemote();
+        }));
+        addRow("Tools", tools, cards);
+
+        status.setText("Presets: " + source + " · " + onlineCount + " online, " + local.length()
+                + " saved from phone · build " + cur);
+
+        // Focus: the same card as before, else the first card
+        View target = null;
+        for (View c : cards) {
+            if (focusedKey != null && focusedKey.equals(c.getTag())) target = c;
+        }
+        if (target == null && !cards.isEmpty()) target = cards.get(0);
+        if (target != null) target.requestFocus();
     }
 
-    private TextView sectionLabel(String text) {
-        TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(14);
-        t.setTextColor(0xFF9AA4AE);
-        t.setPadding(0, dp(20), 0, 0);
+    private void addRow(String title, LinearLayout row, List<View> cards) {
+        if (row.getChildCount() == 0) return;
+        TextView t = text(title, 16, MUTED, true);
+        t.setPadding(0, dp(26), 0, dp(10));
+        rowsBox.addView(t);
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setClipToPadding(false);
+        hs.setClipChildren(false);
+        hs.setPadding(0, dp(6), dp(56), dp(14));
+        hs.addView(row);
+        rowsBox.addView(hs);
+        for (int i = 0; i < row.getChildCount(); i++) cards.add(row.getChildAt(i));
+    }
+
+    private LinearLayout cardRow() {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setClipChildren(false);
+        r.setClipToPadding(false);
+        r.setPadding(dp(4), dp(4), dp(4), dp(4));
+        return r;
+    }
+
+    private LinearLayout single(View v) {
+        LinearLayout r = cardRow();
+        r.addView(v);
+        return r;
+    }
+
+    // ---------- cards ----------
+
+    private View layoutCard(JSONObject cfg, JSONObject preset, String title, String sub, String key) {
+        LinearLayout card = baseCard(key);
+        card.addView(previewFor(preset.optJSONArray("panes")), new LinearLayout.LayoutParams(dp(272), dp(153)));
+        addCaption(card, title, sub, 272);
+        card.setOnClickListener(v -> {
+            Intent i = Store.intentFor(this, cfg, preset);
+            if (i != null) startActivity(i);
+        });
+        return card;
+    }
+
+    private View toolCard(String symbol, String title, String sub, String key, View.OnClickListener click) {
+        LinearLayout card = baseCard(key);
+        FrameLayout preview = new FrameLayout(this);
+        preview.setBackground(rounded(SURFACE, dp(14)));
+        preview.setClipToOutline(true);
+        TextView s = text(symbol, 40, ACCENT, false);
+        s.setGravity(Gravity.CENTER);
+        preview.addView(s, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        card.addView(preview, new LinearLayout.LayoutParams(dp(200), dp(113)));
+        addCaption(card, title, sub, 200);
+        card.setOnClickListener(click);
+        return card;
+    }
+
+    private LinearLayout baseCard(String key) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setFocusable(true);
+        card.setClickable(true);
+        card.setTag(key);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(24);
+        card.setLayoutParams(lp);
+        card.setOnFocusChangeListener((v, has) -> {
+            LinearLayout c = (LinearLayout) v;
+            v.animate().scaleX(has ? 1.05f : 1f).scaleY(has ? 1.05f : 1f).setDuration(140).start();
+            View preview = c.getChildAt(0);
+            if (preview instanceof FrameLayout) ((FrameLayout) preview).setForeground(has ? ring() : null);
+            if (c.getChildCount() > 1 && c.getChildAt(1) instanceof TextView) {
+                ((TextView) c.getChildAt(1)).setTextColor(has ? 0xFFFFFFFF : CAPTION);
+            }
+        });
+        return card;
+    }
+
+    private void addCaption(LinearLayout card, String title, String sub, int widthDp) {
+        TextView t = text(title, 16, CAPTION, true);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setMaxWidth(dp(widthDp));
+        t.setPadding(dp(2), dp(10), 0, 0);
+        TextView s = text(sub, 13, MUTED, false);
+        s.setSingleLine(true);
+        s.setEllipsize(TextUtils.TruncateAt.END);
+        s.setMaxWidth(dp(widthDp));
+        s.setPadding(dp(2), dp(2), 0, 0);
+        card.addView(t);
+        card.addView(s);
+    }
+
+    /** Mini picture of the grid: 1 full, 2 side by side, 3–4 as 2×2. */
+    private FrameLayout previewFor(JSONArray panes) {
+        FrameLayout box = new FrameLayout(this);
+        box.setBackground(rounded(0xFF000000, dp(14)));
+        box.setClipToOutline(true);
+        int n = panes == null ? 0 : Math.min(panes.length(), 4);
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setPadding(dp(3), dp(3), dp(3), dp(3));
+        int rows = n <= 2 ? 1 : 2, cols = n <= 1 ? 1 : 2, idx = 0;
+        for (int r = 0; r < rows; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int c = 0; c < cols; c++) {
+                View cell = idx < n ? tile(panes.optString(idx, "")) : new View(this);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                lp.setMargins(dp(1), dp(1), dp(1), dp(1));
+                row.addView(cell, lp);
+                idx++;
+            }
+            grid.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        }
+        box.addView(grid, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        return box;
+    }
+
+    private View tile(String url) {
+        FrameLayout t = new FrameLayout(this);
+        String h = host(url);
+        int hue = 0;
+        for (char ch : h.toCharArray()) hue = (hue * 31 + ch) % 360;
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{
+                android.graphics.Color.HSVToColor(new float[]{hue, .5f, .42f}),
+                android.graphics.Color.HSVToColor(new float[]{(hue + 40) % 360, .5f, .22f})});
+        g.setCornerRadius(dp(6));
+        t.setBackground(g);
+        t.setClipToOutline(true);
+        TextView letter = text(h.isEmpty() ? "?" : h.substring(0, 1).toUpperCase(), 22, 0x66FFFFFF, true);
+        letter.setGravity(Gravity.CENTER);
+        t.addView(letter, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        Matcher m = YT.matcher(url);
+        if (m.find()) {
+            ImageView img = new ImageView(this);
+            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            t.addView(img, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            loadImage("https://i.ytimg.com/vi/" + m.group(1) + "/mqdefault.jpg", img);
+        }
         return t;
     }
 
-    private Button makeButton(String text) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextSize(20);
-        b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(10);
-        b.setLayoutParams(lp);
-        return b;
+    private void loadImage(final String url, final ImageView into) {
+        Bitmap cached = IMAGES.get(url);
+        if (cached != null) {
+            into.setImageBitmap(cached);
+            return;
+        }
+        into.setTag(url);
+        LOADER.execute(() -> {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(8000);
+                Bitmap b;
+                try (InputStream in = c.getInputStream()) {
+                    b = BitmapFactory.decodeStream(in);
+                }
+                if (b == null) return;
+                IMAGES.put(url, b);
+                final Bitmap fb = b;
+                into.post(() -> {
+                    if (url.equals(into.getTag())) into.setImageBitmap(fb);
+                });
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    // ---------- small helpers ----------
+
+    private View logo() {
+        LinearLayout g = new LinearLayout(this);
+        g.setOrientation(LinearLayout.VERTICAL);
+        float[] alphas = {1f, .7f, .5f, .3f};
+        int k = 0;
+        for (int r = 0; r < 2; r++) {
+            LinearLayout row = new LinearLayout(this);
+            for (int c = 0; c < 2; c++) {
+                View sq = new View(this);
+                sq.setBackground(rounded(ACCENT, dp(2)));
+                sq.setAlpha(alphas[k++]);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                lp.setMargins(dp(1), dp(1), dp(1), dp(1));
+                row.addView(sq, lp);
+            }
+            g.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        }
+        return g;
+    }
+
+    private GradientDrawable ring() {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(0x00000000);
+        d.setCornerRadius(dp(14));
+        d.setStroke(dp(3), 0xFFFFFFFF);
+        return d;
+    }
+
+    private GradientDrawable rounded(int color, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(radius);
+        return d;
+    }
+
+    private TextView text(String s, int sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        return t;
+    }
+
+    private static String host(String url) {
+        if (url == null) return "";
+        try {
+            String h = android.net.Uri.parse(url).getHost();
+            return h == null ? url : h.replaceFirst("^www\\.", "");
+        } catch (Exception e) {
+            return url;
+        }
+    }
+
+    private static String hostsOf(JSONArray panes) {
+        LinkedHashSet<String> hs = new LinkedHashSet<>();
+        for (int i = 0; panes != null && i < panes.length(); i++) hs.add(host(panes.optString(i)));
+        return TextUtils.join(" + ", hs);
+    }
+
+    private static String paneCount(JSONArray panes) {
+        int n = panes == null ? 0 : panes.length();
+        return n + (n == 1 ? " pane" : " panes");
+    }
+
+    private static String ago(long t) {
+        if (t <= 0) return "";
+        long s = (System.currentTimeMillis() - t) / 1000;
+        if (s < 60) return "just now";
+        if (s < 3600) return (s / 60) + "m ago";
+        if (s < 86400) return (s / 3600) + "h ago";
+        return (s / 86400) + "d ago";
     }
 
     private int dp(int v) {
