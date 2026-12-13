@@ -105,6 +105,8 @@ final class RemoteServer {
             state.put("tvOpen", QuadViewApp.visible > 0);
             state.put("playing", QuadActivity.current != null);
             state.put("panes", QuadActivity.currentUrls());
+            state.put("build", Updater.currentBuild(app));
+            state.put("updateStatus", Updater.status);
             send(out, 200, "application/json", state.toString());
             return;
         }
@@ -129,6 +131,10 @@ final class RemoteServer {
                 case "/api/delete":
                     Store.deleteLocal(app, j.optString("name"));
                     QuadViewApp.presetsChanged();
+                    break;
+                case "/api/update":
+                    Updater.updateInBackground(app);
+                    if (QuadViewApp.visible == 0) res.put("warning", "Open QuadView on the TV so the install screen can appear.");
                     break;
                 case "/api/control":
                     if (!QuadActivity.remote(j)) res.put("warning", "Nothing is playing on the TV.");

@@ -78,6 +78,17 @@
     <div class="row" id="sendRow" style="margin-top:8px"></div>
   </div>
 
+  <h2>Type on the TV</h2>
+  <div class="card">
+    <div class="sub">Click a field on the TV first (pointer or mouse), then type here. Goes to the selected pane.</div>
+    <div class="row" style="margin-top:8px">
+      <input type="password" id="typeText" placeholder="Text to type" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="showType" class="small">Show</button>
+      <button id="sendType" class="small primary">Send</button>
+    </div>
+    <div class="row" id="keyRow" style="margin-top:8px"></div>
+  </div>
+
   <h2>Controls</h2>
   <div class="card" id="controls"></div>
 
@@ -86,6 +97,12 @@
 
   <h2>From GitHub (presets.json)</h2>
   <div class="card" id="online"></div>
+
+  <h2>TV app</h2>
+  <div class="card">
+    <div id="appInfo" class="sub">Checking…</div>
+    <div class="row" style="margin-top:8px"><button id="update" class="small">Check for update and install</button></div>
+  </div>
 
   <div id="toast"></div>
 
@@ -206,6 +223,28 @@ $('#copyPlaying').onclick = () => {
   toast('Copied. Name it and tap Save to keep it.');
 };
 
+// Typing
+$('#showType').onclick = () => {
+  const t = $('#typeText'); const show = t.type === 'password';
+  t.type = show ? 'text' : 'password'; $('#showType').textContent = show ? 'Hide' : 'Show';
+};
+async function sendType() {
+  const t = $('#typeText'); if (!t.value) return;
+  if (await post('/api/control', { action: 'type', pane: -1, text: t.value })) { t.value = ''; toast('Typed on the TV'); }
+}
+$('#sendType').onclick = sendType;
+$('#typeText').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendType(); } });
+[['Tab', 'tab'], ['\u2191', 'up'], ['\u2193', 'down'], ['Enter', 'enter'], ['\u232B', 'backspace'], ['Clear', 'clear'], ['Esc', 'escape']].forEach(([label, key]) => {
+  const b = document.createElement('button'); b.className = 'small'; b.textContent = label;
+  b.onclick = () => post('/api/control', key === 'clear' ? { action: 'clear', pane: -1 } : { action: 'key', pane: -1, text: key });
+  $('#keyRow').append(b);
+});
+
+// App update
+$('#update').onclick = async () => {
+  if (await post('/api/update', {})) { toast('Checking for an update…'); setTimeout(refresh, 3000); setTimeout(refresh, 8000); }
+};
+
 // Preset lists
 function presetRow(p, isLocal) {
   const row = document.createElement('div'); row.className = 'preset';
@@ -251,6 +290,7 @@ async function refresh() {
       const d = document.createElement('div'); d.style.cssText = 'padding:4px 0;word-break:break-all;color:var(--text)';
       d.textContent = (i + 1) + '. ' + (u || '(loading)'); pl.append(d);
     });
+    $('#appInfo').textContent = 'Installed: build ' + (s.build || '?') + (s.updateStatus ? ' \u00b7 ' + s.updateStatus : '');
     renderList($('#local'), s.local, true, 'Nothing saved yet. Use "Save" above.');
     renderList($('#online'), s.online, false, 'No presets in presets.json.');
   } catch (e) {

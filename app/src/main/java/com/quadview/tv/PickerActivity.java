@@ -75,6 +75,7 @@ public class PickerActivity extends Activity {
         if (Store.prefs(this).getString("presets", null) != null) source = "saved copy";
         rebuild();
         fetchRemote();
+        checkForUpdate();
     }
 
     @Override
@@ -177,6 +178,13 @@ public class PickerActivity extends Activity {
             if (first == null) first = login;
         }
 
+        Button update = makeButton(updateLabel());
+        update.setOnClickListener(v -> {
+            Updater.updateInBackground(this);
+            pollUpdateStatus(0);
+        });
+        list.addView(update);
+
         Button reload = makeButton("Reload presets");
         reload.setOnClickListener(v -> fetchRemote());
         list.addView(reload);
@@ -184,8 +192,49 @@ public class PickerActivity extends Activity {
 
         status.setText("Presets: " + source + " · " + onlineCount + " online, "
                 + local.length() + " saved from phone");
+        if (latestBuild > Updater.currentBuild(this)) {
+            // Put the update button first so it's easy to find
+            list.removeView(update);
+            list.addView(update, 0);
+            if (refocus == null) refocus = update;
+        }
         if (refocus != null) refocus.requestFocus();
         else if (focusedText == null) first.requestFocus();
+    }
+
+    private int latestBuild = 0;
+
+    private String updateLabel() {
+        int cur = Updater.currentBuild(this);
+        return latestBuild > cur
+                ? "Update available: build " + latestBuild + " (you have " + cur + "). Install"
+                : "Check for app update (build " + cur + ")";
+    }
+
+    private void checkForUpdate() {
+        new Thread(() -> {
+            try {
+                int b = Updater.latest().getInt("build");
+                runOnUiThread(() -> {
+                    latestBuild = b;
+                    if (b > Updater.currentBuild(this)) rebuild();
+                });
+            } catch (Exception ignored) {
+            }
+        }).start();
+    }
+
+    /** Shows installer progress for up to a minute. */
+    private void pollUpdateStatus(int tries) {
+        if (tries > 60) return;
+        status.postDelayed(() -> {
+            String s = Updater.status;
+            if (!s.isEmpty()) status.setText(s);
+            if (!s.startsWith("Confirm") && !s.startsWith("Already") && !s.startsWith("Update failed")
+                    && !s.startsWith("Updated") && !s.startsWith("Install didn't")) {
+                pollUpdateStatus(tries + 1);
+            }
+        }, 1000);
     }
 
     private Button presetButton(JSONObject cfg, JSONObject p, String fallbackName) {

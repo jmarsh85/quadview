@@ -10,8 +10,10 @@ android {
         applicationId "com.quadview.tv"
         minSdk 24
         targetSdk 34
-        versionCode 3
-        versionName "0.3"
+        // Build number = GitHub Actions run number, so the app can tell which release is newer
+        def run = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as Integer
+        versionCode run
+        versionName "0.4." + run
     }
 
     // Fixed key so each new build installs over the old one

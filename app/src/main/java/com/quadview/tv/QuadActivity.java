@@ -405,19 +405,36 @@ public class QuadActivity extends Activity {
     // ---------- pointer mode (click buttons, sign in, type) ----------
 
     private void setPointerMode(boolean on) {
+        setPointerMode(on, false);
+    }
+
+    /** fromMouse: a real mouse is in use, so skip the on-screen dot and the tip. */
+    private void setPointerMode(boolean on, boolean fromMouse) {
+        boolean wasOn = pointerMode;
         pointerMode = on;
+        for (WebView other : webs) {
+            other.setFocusable(false);
+            other.setFocusableInTouchMode(false);
+        }
         WebView w = webs.get(selected);
         w.setFocusable(on);
         w.setFocusableInTouchMode(on);
         if (on) {
             w.requestFocus();
-            int[] b = paneBounds();
-            px = (b[0] + b[2]) / 2f;
-            py = (b[1] + b[3]) / 2f;
-            placePointer();
-            pointer.setVisibility(View.VISIBLE);
-            toast(loginMode ? "Pointer: arrows move, OK clicks, Back returns to menu"
-                    : "Pointer: arrows move, OK clicks, Back returns to grid");
+            if (fromMouse) {
+                pointer.setVisibility(View.GONE);
+            } else {
+                int[] b = paneBounds();
+                px = (b[0] + b[2]) / 2f;
+                py = (b[1] + b[3]) / 2f;
+                placePointer();
+                pointer.setVisibility(View.VISIBLE);
+            }
+            if (!wasOn) {
+                toast(fromMouse ? "Mouse and keyboard go to this pane. Remote Back to finish"
+                        : loginMode ? "Pointer: arrows move, OK clicks, Back returns to menu"
+                        : "Pointer: arrows move, OK clicks, Back returns to grid");
+            }
         } else {
             pointer.setVisibility(View.GONE);
             w.clearFocus();
@@ -425,10 +442,44 @@ public class QuadActivity extends Activity {
         updateBorders();
     }
 
+    /** A real typing keyboard (USB/Bluetooth), not the TV remote or a game controller. */
+    private static boolean isRealKeyboard(KeyEvent e) {
+        InputDevice d = e.getDevice();
+        return d != null && !d.isVirtual()
+                && d.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+    }
+
+    /** A mouse click on a pane picks that pane and lets the mouse and keyboard work the page. */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN
+                && (ev.isFromSource(InputDevice.SOURCE_MOUSE) || ev.isFromSource(InputDevice.SOURCE_TOUCHSCREEN))) {
+            for (int i = 0; i < webs.size(); i++) {
+                int[] b = boundsOf(i);
+                if (ev.getX() >= b[0] && ev.getX() < b[2] && ev.getY() >= b[1] && ev.getY() < b[3]) {
+                    if (!pointerMode || selected != i) {
+                        selected = i;
+                        setPointerMode(true, true);
+                    } else {
+                        pointer.setVisibility(View.GONE);
+                    }
+                    break;
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
     private boolean pointerKey(KeyEvent e) {
         int code = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         boolean up = e.getAction() == KeyEvent.ACTION_UP;
+
+        // Keyboard keys (arrows, Enter, Tab, Esc, typing) go straight to the page,
+        // so suggestion lists and forms work normally.
+        if (code != KeyEvent.KEYCODE_BACK && isRealKeyboard(e)) {
+            return super.dispatchKeyEvent(e);
+        }
 
         switch (code) {
             case KeyEvent.KEYCODE_BACK:
@@ -485,7 +536,11 @@ public class QuadActivity extends Activity {
 
     /** Selected WebView's bounds in root coordinates: left, top, right, bottom. */
     private int[] paneBounds() {
-        WebView w = webs.get(selected);
+        return boundsOf(selected);
+    }
+
+    private int[] boundsOf(int index) {
+        WebView w = webs.get(index);
         int[] wl = new int[2], rl = new int[2];
         w.getLocationInWindow(wl);
         root.getLocationInWindow(rl);
@@ -519,7 +574,7 @@ public class QuadActivity extends Activity {
         if (a == null) return false;
         final String action = j.optString("action");
         final int pane = j.optInt("pane", -1);
-        final String url = j.optString("url", "").trim();
+        final String url = j.has("text") ? j.optString("text", "") : j.optString("url", "").trim();
         a.runOnUiThread(() -> a.handleRemote(action, pane, url));
         return true;
     }
@@ -591,11 +646,51 @@ public class QuadActivity extends Activity {
             case "reload":
                 webs.get(target).reload();
                 break;
+            case "type":
+            case "clear":
+            case "key": {
+                // Typing from the phone into the page's current field (e.g. sign-in)
+                WebView w = webs.get(target);
+                w.setFocusable(true);
+                w.setFocusableInTouchMode(true);
+                w.requestFocus();
+                if (action.equals("type")) {
+                    w.evaluateJavascript("(function(t){var e=document.activeElement;if(!e)return;"
+                            + "if(document.execCommand&&document.execCommand('insertText',false,t))return;"
+                            + "if('value' in e){e.value+=t;e.dispatchEvent(new Event('input',{bubbles:true}));}})("
+                            + JSONObject.quote(url) + ")", null);
+                } else if (action.equals("clear")) {
+                    w.evaluateJavascript("(function(){var e=document.activeElement;if(!e||!('value' in e))return;"
+                            + "e.select&&e.select();if(!(document.execCommand&&document.execCommand('delete'))){"
+                            + "e.value='';}e.dispatchEvent(new Event('input',{bubbles:true}));})()", null);
+                } else {
+                    int k = keyCodeFor(url);
+                    if (k != 0) {
+                        w.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, k));
+                        w.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, k));
+                    }
+                }
+                break;
+            }
             case "close":
                 finish();
                 return;
         }
         updateBorders();
+    }
+
+    private static int keyCodeFor(String name) {
+        switch (name) {
+            case "enter": return KeyEvent.KEYCODE_ENTER;
+            case "tab": return KeyEvent.KEYCODE_TAB;
+            case "up": return KeyEvent.KEYCODE_DPAD_UP;
+            case "down": return KeyEvent.KEYCODE_DPAD_DOWN;
+            case "left": return KeyEvent.KEYCODE_DPAD_LEFT;
+            case "right": return KeyEvent.KEYCODE_DPAD_RIGHT;
+            case "backspace": return KeyEvent.KEYCODE_DEL;
+            case "escape": return KeyEvent.KEYCODE_ESCAPE;
+            default: return 0;
+        }
     }
 
     // ---------- lifecycle ----------

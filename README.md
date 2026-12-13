@@ -39,3 +39,13 @@ With QuadView open on the TV, visit the address shown at the top of its home scr
 (e.g. `http://192.168.1.50:8765`) from any phone or computer on your home Wi-Fi.
 Paste up to 4 links, tap **Launch on TV**. Regular YouTube links are converted automatically.
 You can also save presets on the TV, and control sound, full screen, pause, reload and close.
+
+## Updating
+After this version, updates install from the TV home screen ("Check for app update")
+or the phone remote ("TV app" section). Android asks you to confirm on the TV each time,
+and the first time it asks you to allow QuadView to install apps.
+
+## Keyboard and mouse
+Click a pane with a mouse (or press Menu for the pointer) and a USB/Bluetooth keyboard types
+straight into the page: arrows, Enter and Tab work on suggestion lists. Remote Back to finish.
+The phone remote's "Type on the TV" box types into the selected field too.
