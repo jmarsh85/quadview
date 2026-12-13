@@ -136,6 +136,27 @@ final class RemoteServer {
                     Updater.updateInBackground(app);
                     if (QuadViewApp.visible == 0) res.put("warning", "Open QuadView on the TV so the install screen can appear.");
                     break;
+                case "/api/send": {
+                    // For phone share shortcuts: {"url": "...", "pane": 1-4 optional}
+                    String url = j.optString("url", "").trim();
+                    if (url.isEmpty()) throw new Exception("No link received");
+                    int pane = j.optInt("pane", 0) - 1; // 1-based for humans; 0/missing = selected pane
+                    if (QuadActivity.current != null) {
+                        JSONObject c = new JSONObject();
+                        c.put("action", "load");
+                        c.put("pane", pane);
+                        c.put("url", url);
+                        QuadActivity.remote(c);
+                    } else {
+                        JSONObject p = new JSONObject();
+                        p.put("panes", new org.json.JSONArray().put(url));
+                        Intent i = Store.intentFor(app, Store.onlineConfig(app), p);
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                        if (QuadViewApp.visible == 0) res.put("warning", "Open QuadView on the TV first.");
+                        app.startActivity(i);
+                    }
+                    break;
+                }
                 case "/api/control":
                     if (!QuadActivity.remote(j)) res.put("warning", "Nothing is playing on the TV.");
                     break;

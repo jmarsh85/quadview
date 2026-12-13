@@ -140,8 +140,6 @@ public class QuadActivity extends Activity {
                         new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
                 if (idx < n) {
                     FrameLayout f = new FrameLayout(this);
-                    int pad = dp(3);
-                    f.setPadding(pad, pad, pad, pad);
                     f.setBackgroundColor(COLOR_NONE);
                     WebView w = createWebView();
                     f.addView(w, new FrameLayout.LayoutParams(
@@ -172,6 +170,7 @@ public class QuadActivity extends Activity {
 
         current = this;
         for (int i = 0; i < n; i++) load(webs.get(i), urls[i]);
+        wake();
         updateBorders();
         if (loginMode) root.post(() -> setPointerMode(true));
     }
@@ -270,6 +269,7 @@ public class QuadActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        wake();
         return pointerMode ? pointerKey(e) : gridKey(e) || super.dispatchKeyEvent(e);
     }
 
@@ -391,14 +391,43 @@ public class QuadActivity extends Activity {
         }
     }
 
+    // Outline drawn on top of the selected pane (no padding, so video keeps its full size).
+    // Thin while you're using the remote, fainter after a few idle seconds.
+    private static final long DIM_AFTER_MS = 4000;
+    private final android.os.Handler idle = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean dim = false;
+    private final Runnable dimNow = () -> {
+        dim = true;
+        updateBorders();
+    };
+
+    /** Any input brightens the outline and restarts the idle timer. */
+    private void wake() {
+        idle.removeCallbacks(dimNow);
+        idle.postDelayed(dimNow, DIM_AFTER_MS);
+        if (dim) {
+            dim = false;
+            updateBorders();
+        }
+    }
+
     private void updateBorders() {
         for (int i = 0; i < frames.size(); i++) {
-            int color = COLOR_NONE;
+            int color = 0;
             if (i == selected) {
                 if (pointerMode) color = COLOR_POINTER;
                 else if (frames.size() > 1 && !fullscreen) color = COLOR_SELECTED;
             }
-            frames.get(i).setBackgroundColor(color);
+            if (color == 0) {
+                frames.get(i).setForeground(null);
+                continue;
+            }
+            boolean faint = dim && !pointerMode;
+            android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+            d.setColor(0x00000000);
+            int alpha = faint ? 0x59 : 0xFF;
+            d.setStroke(faint ? Math.max(1, dp(1)) : dp(2), (alpha << 24) | (color & 0x00FFFFFF));
+            frames.get(i).setForeground(d);
         }
     }
 
@@ -452,6 +481,7 @@ public class QuadActivity extends Activity {
     /** A mouse click on a pane picks that pane and lets the mouse and keyboard work the page. */
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
+        wake();
         if (ev.getActionMasked() == MotionEvent.ACTION_DOWN
                 && (ev.isFromSource(InputDevice.SOURCE_MOUSE) || ev.isFromSource(InputDevice.SOURCE_TOUCHSCREEN))) {
             for (int i = 0; i < webs.size(); i++) {
@@ -594,8 +624,10 @@ public class QuadActivity extends Activity {
     }
 
     private void handleRemote(String action, int pane, String url) {
+        wake();
         if (action.equals("load")) {
-            if (url.isEmpty() || pane < 0 || pane > 3) return;
+            if (pane < 0) pane = selected; // no pane given: the selected one
+            if (url.isEmpty() || pane > 3) return;
             if (pane < webs.size()) {
                 load(webs.get(pane), url);
                 selected = pane;
@@ -713,6 +745,7 @@ public class QuadActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (current == this) current = null;
+        idle.removeCallbacks(dimNow);
         for (WebView w : webs) {
             ViewGroup parent = (ViewGroup) w.getParent();
             if (parent != null) parent.removeView(w);
