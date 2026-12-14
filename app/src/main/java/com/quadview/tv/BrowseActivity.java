@@ -182,18 +182,42 @@ public class BrowseActivity extends Activity {
     }
 
     private void choose(String url) {
+        choose(url, false);
+    }
+
+    /** nav: open with page navigation on (for site pages you'll click around in). */
+    private void choose(String url, boolean nav) {
         if (!query.isEmpty() && !looksLikeUrl(query)) Store.recordSearch(this, query);
         if (fromHome) {
             JSONObject cfg = Store.onlineConfig(this);
+            JSONObject ql = Store.quickLinkFor(this, Store.host(url));
             Intent i = new Intent(this, QuadActivity.class);
             i.putExtra("urls", new String[]{url});
-            i.putExtra("desktop", cfg.optBoolean("desktopMode", false));
+            i.putExtra("desktop", ql != null && ql.has("desktop") ? ql.optBoolean("desktop") : cfg.optBoolean("desktopMode", false));
             i.putExtra("videoOnly", cfg.optBoolean("videoOnly", false));
+            i.putExtra("nav", nav);
             startActivity(i);
         } else {
-            setResult(RESULT_OK, new Intent().putExtra("url", url).putExtra("pane", pane));
+            setResult(RESULT_OK, new Intent().putExtra("url", url).putExtra("pane", pane).putExtra("nav", nav));
         }
         finish();
+    }
+
+    /** Quick link row: sites with sections open their own view (a sub-menu); others open directly. */
+    private void quickRow(final JSONObject q) {
+        final String url = q.optString("url"), name = q.optString("name", Store.host(url));
+        JSONArray sub = q.optJSONArray("sub");
+        String hint = q.optString("group", Store.host(url));
+        if (sub != null && sub.length() > 0) {
+            row(url, null, name, hint + " \u00B7 " + (sub.length() + 1) + " pages", false, v -> {
+                filter = "host:" + Store.host(url);
+                renderChips();
+                renderList();
+                focusFirstRow();
+            }, "\u203A");
+        } else {
+            row(url, null, name, hint, false, v -> choose(url, true), null);
+        }
     }
 
     private void fetchYouTube(final String q, final boolean live) {
@@ -247,11 +271,21 @@ public class BrowseActivity extends Activity {
         addChip("YouTube", "youtube");
         addChip("Live", "live");
         if (!fromHome && pane < paneCount) addChip("On this page", "page");
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        JSONArray quick = Store.quickLinks(this);
+        for (int i = 0; i < quick.length(); i++) {
+            JSONObject q = quick.optJSONObject(i);
+            if (q == null) continue;
+            String h = Store.host(q.optString("url"));
+            if (h.isEmpty() || !seen.add(h)) continue;
+            addChip(q.optString("name", h), "host:" + h);
+        }
         JSONArray sources = Store.sources(this);
         for (int i = 0; i < sources.length() && i < 12; i++) {
             JSONObject s = sources.optJSONObject(i);
             if (s == null) continue;
             String h = s.optString("host");
+            if (!seen.add(h)) continue;
             addChip(h + "  " + s.optInt("plays"), "host:" + h);
         }
     }
@@ -330,6 +364,18 @@ public class BrowseActivity extends Activity {
         String host = filter.startsWith("host:") ? filter.substring(5) : null;
         JSONArray hist = Store.history(this);
 
+        JSONArray quick = Store.quickLinks(this);
+        if (host == null) {
+            boolean any = false;
+            for (int i = 0; i < quick.length(); i++) {
+                JSONObject ql = quick.optJSONObject(i);
+                if (ql == null || !matches(q, ql.optString("name"), ql.optString("url"), ql.optString("group"))) continue;
+                if (!any) section("Quick links");
+                any = true;
+                quickRow(ql);
+            }
+        }
+
         if (q.isEmpty() && host == null) {
             JSONArray searches = Store.searches(this);
             if (searches.length() > 0) {
@@ -360,8 +406,22 @@ public class BrowseActivity extends Activity {
         }
 
         if (host != null) {
-            section(host);
-            row("https://" + host + "/", null, host + " home page", "Start from the site's front page", false, null);
+            JSONObject ql = Store.quickLinkFor(this, host);
+            section(ql != null ? ql.optString("name", host) : host);
+            final String home = ql != null ? ql.optString("url") : "https://" + host + "/";
+            row(home, null, "Home page", "Opens with page navigation on", false, v -> choose(home, true), null);
+            JSONArray sub = ql == null ? null : ql.optJSONArray("sub");
+            for (int i = 0; sub != null && i < sub.length(); i++) {
+                JSONObject sp = sub.optJSONObject(i);
+                if (sp == null) continue;
+                final String su = sp.optString("url");
+                row(su, null, sp.optString("name", su), su.replaceFirst("^https?://(www\\.)?", ""), false, v -> choose(su, true), null);
+            }
+            String login = Store.onlineConfig(this).optString("loginUrl", "");
+            if (!login.isEmpty() && Store.host(login).equals(host) && !login.equals(home)) {
+                row(login, null, "Sign in", "Opens the sign-in page", false, v -> choose(login, true), null);
+            }
+            section("Played before");
         } else if (q.isEmpty()) {
             section("Recently played");
         } else {

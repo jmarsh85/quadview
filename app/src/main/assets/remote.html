@@ -444,6 +444,14 @@ function render() {
       rs.forEach(s => { const b = el('button', 'chip recent'); b.innerHTML = svg('clock'); b.append(el('span', null, s)); b.onclick = () => { $('#q').value = s; onQuery(); }; chips.append(b); });
       c.append(chips);
     }
+    const quick = [];
+    (lib.quickLinks || []).forEach(q => { quick.push({ name: q.name, url: q.url }); (q.sub || []).forEach(sp => quick.push({ name: q.name + ' \u00b7 ' + sp.name, url: sp.url })); });
+    if (quick.length) {
+      c.append(section('Quick links'));
+      const chips = el('div', 'chips'); chips.style.marginTop = '0';
+      quick.forEach(q => { const b = el('button', 'chip', q.name); b.onclick = () => sendUrl(q.url); chips.append(b); });
+      c.append(chips);
+    }
     const srcs = lib.sources || [];
     if (srcs.length) {
       c.append(section('Sources'));

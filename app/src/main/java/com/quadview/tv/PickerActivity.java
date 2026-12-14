@@ -207,11 +207,40 @@ public class PickerActivity extends Activity {
             i.putExtra("fromHome", true);
             startActivity(i);
         }));
+        java.util.Set<String> quickHosts = new java.util.HashSet<>();
+        JSONArray quick = Store.quickLinks(this);
+        for (int i = 0; i < quick.length(); i++) {
+            final JSONObject ql = quick.optJSONObject(i);
+            if (ql == null) continue;
+            final String url = ql.optString("url");
+            quickHosts.add(Store.host(url));
+            LinearLayout card = baseCard("quick:" + url);
+            card.addView(previewFor(new JSONArray().put(url)), new LinearLayout.LayoutParams(dp(200), dp(113)));
+            addCaption(card, ql.optString("name", host(url)), ql.optString("group", host(url)), 200);
+            card.setOnClickListener(v -> {
+                JSONArray sub = ql.optJSONArray("sub");
+                if (sub != null && sub.length() > 0) {
+                    // Sites with sections open their own page in Browse (home, sections, sign-in, history)
+                    Intent it = new Intent(this, BrowseActivity.class);
+                    it.putExtra("fromHome", true);
+                    it.putExtra("source", Store.host(url));
+                    startActivity(it);
+                } else {
+                    Intent it = new Intent(this, QuadActivity.class);
+                    it.putExtra("urls", new String[]{url});
+                    it.putExtra("desktop", ql.has("desktop") ? ql.optBoolean("desktop") : cfg.optBoolean("desktopMode", false));
+                    it.putExtra("nav", true);
+                    startActivity(it);
+                }
+            });
+            browseRow.addView(card);
+        }
         JSONArray sources = Store.sources(this);
         for (int i = 0; i < sources.length() && i < 10; i++) {
             final JSONObject src = sources.optJSONObject(i);
             if (src == null) continue;
             final String h = src.optString("host");
+            if (quickHosts.contains(h)) continue;
             LinearLayout card = baseCard("source:" + h);
             card.addView(previewFor(new JSONArray().put(src.optString("url"))), new LinearLayout.LayoutParams(dp(200), dp(113)));
             int plays = src.optInt("plays");

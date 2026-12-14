@@ -139,6 +139,7 @@ final class RemoteServer {
             lib.put("layouts", Store.layouts(app));
             lib.put("searches", Store.searches(app));
             lib.put("sources", Store.sources(app));
+            lib.put("quickLinks", Store.quickLinks(app));
             send(out, 200, "application/json", lib.toString());
             return;
         }

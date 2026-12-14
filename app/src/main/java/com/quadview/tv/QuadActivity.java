@@ -154,7 +154,7 @@ public class QuadActivity extends Activity {
         }
         wake();
         updateBorders();
-        if (loginMode) root.post(() -> setNavMode(true));
+        if (loginMode || getIntent().getBooleanExtra("nav", false)) root.post(() -> setNavMode(true));
     }
 
     private WebView createWebView() {
@@ -917,7 +917,11 @@ public class QuadActivity extends Activity {
         if (resultCode == RESULT_OK && data != null) {
             String url = data.getStringExtra("url");
             int pane = data.getIntExtra("pane", selected);
-            if (url != null && !url.isEmpty()) handleRemote("load", pane, url);
+            if (url != null && !url.isEmpty()) {
+                handleRemote("load", pane, url);
+                // Site pages (quick links, home pages) open ready to click around in
+                if (data.getBooleanExtra("nav", false)) root.postDelayed(() -> setNavMode(true), 300);
+            }
         }
     }
 

@@ -2,5 +2,37 @@
   "loginUrl": "https://www.bowltv.com/",
   "desktopMode": false,
   "videoOnly": false,
-  "presets": []
+  "presets": [],
+  "quickLinks": [
+    {
+      "name": "BowlTV",
+      "url": "https://www.bowltv.com/",
+      "desktop": true
+    },
+    {
+      "name": "Bowling TV",
+      "url": "https://www.watchbowling.tv/",
+      "sub": [
+        {
+          "name": "Watch Live",
+          "url": "https://www.watchbowling.tv/live"
+        },
+        {
+          "name": "Latest News",
+          "url": "https://www.watchbowling.tv/latest-news"
+        }
+      ]
+    },
+    {
+      "name": "Pluto TV",
+      "url": "https://pluto.tv/live-tv",
+      "group": "Test site: free live channels, no sign-in"
+    },
+    {
+      "name": "Twitch",
+      "url": "https://www.twitch.tv/directory",
+      "desktop": true,
+      "group": "Test site: live streams with sign-in"
+    }
+  ]
 }

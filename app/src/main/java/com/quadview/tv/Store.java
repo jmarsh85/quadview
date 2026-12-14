@@ -215,6 +215,34 @@ final class Store {
         }
     }
 
+    // ---------- quick links ----------
+
+    private static final String DEFAULT_QUICK_LINKS = "["
+            + "{\"name\":\"BowlTV\",\"url\":\"https://www.bowltv.com/\",\"desktop\":true},"
+            + "{\"name\":\"Bowling TV\",\"url\":\"https://www.watchbowling.tv/\",\"sub\":["
+            + "{\"name\":\"Watch Live\",\"url\":\"https://www.watchbowling.tv/live\"}]}]";
+
+    /** Sites to jump to directly ("quickLinks" in presets.json, or the built-in pair). */
+    static JSONArray quickLinks(Context c) {
+        JSONArray q = onlineConfig(c).optJSONArray("quickLinks");
+        if (q != null && q.length() > 0) return q;
+        try {
+            return new JSONArray(DEFAULT_QUICK_LINKS);
+        } catch (JSONException e) {
+            return new JSONArray();
+        }
+    }
+
+    /** The quick link for a site, or null. */
+    static JSONObject quickLinkFor(Context c, String host) {
+        JSONArray q = quickLinks(c);
+        for (int i = 0; i < q.length(); i++) {
+            JSONObject o = q.optJSONObject(i);
+            if (o != null && host(o.optString("url")).equals(host)) return o;
+        }
+        return null;
+    }
+
     static synchronized void clearHistory(Context c) {
         prefs(c).edit().putString("history", "[]").putString("layouts", "[]").putString("searches", "[]").apply();
     }
