@@ -150,8 +150,73 @@ final class Store {
         }
     }
 
+    // ---------- searches and sources ----------
+
+    private static final int MAX_SEARCHES = 15;
+
+    static JSONArray searches(Context c) {
+        try {
+            return new JSONArray(prefs(c).getString("searches", "[]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    /** Remembers a search typed on the TV or the phone (most recent first). */
+    static synchronized void recordSearch(Context c, String q) {
+        if (q == null || q.trim().isEmpty()) return;
+        q = q.trim();
+        JSONArray old = searches(c), out = new JSONArray();
+        out.put(q);
+        for (int i = 0; i < old.length() && out.length() < MAX_SEARCHES; i++) {
+            String s = old.optString(i, "");
+            if (!s.equalsIgnoreCase(q)) out.put(s);
+        }
+        prefs(c).edit().putString("searches", out.toString()).apply();
+    }
+
+    /** Sites you've played from, built from history: host, plays, last time, last link. */
+    static JSONArray sources(Context c) {
+        JSONArray hist = history(c);
+        java.util.LinkedHashMap<String, JSONObject> map = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < hist.length(); i++) {
+            JSONObject h = hist.optJSONObject(i);
+            if (h == null) continue;
+            String url = h.optString("url");
+            String host = host(url);
+            if (host.isEmpty()) continue;
+            try {
+                JSONObject s = map.get(host);
+                if (s == null) {
+                    s = new JSONObject();
+                    s.put("host", host);
+                    s.put("plays", 0);
+                    s.put("time", h.optLong("time"));
+                    s.put("url", url);
+                    s.put("title", h.optString("title"));
+                    map.put(host, s);
+                }
+                s.put("plays", s.optInt("plays") + h.optInt("count", 1));
+            } catch (JSONException ignored) {
+            }
+        }
+        JSONArray out = new JSONArray();
+        for (JSONObject s : map.values()) out.put(s);
+        return out;
+    }
+
+    static String host(String url) {
+        if (url == null) return "";
+        try {
+            String h = android.net.Uri.parse(url).getHost();
+            return h == null ? "" : h.replaceFirst("^www\\.", "").replaceFirst("^m\\.", "");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     static synchronized void clearHistory(Context c) {
-        prefs(c).edit().putString("history", "[]").putString("layouts", "[]").apply();
+        prefs(c).edit().putString("history", "[]").putString("layouts", "[]").putString("searches", "[]").apply();
     }
 
     /** Builds the intent that opens a preset's grid, or null if it has no links. */

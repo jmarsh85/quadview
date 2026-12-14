@@ -200,6 +200,32 @@ public class PickerActivity extends Activity {
             addRow("New version", single(u), cards);
         }
 
+        // Browse: search plus the sites you've played from (built from history)
+        LinearLayout browseRow = cardRow();
+        browseRow.addView(toolCard("\u2315", "Search & browse", "History, YouTube or a link", "tool:browse", v -> {
+            Intent i = new Intent(this, BrowseActivity.class);
+            i.putExtra("fromHome", true);
+            startActivity(i);
+        }));
+        JSONArray sources = Store.sources(this);
+        for (int i = 0; i < sources.length() && i < 10; i++) {
+            final JSONObject src = sources.optJSONObject(i);
+            if (src == null) continue;
+            final String h = src.optString("host");
+            LinearLayout card = baseCard("source:" + h);
+            card.addView(previewFor(new JSONArray().put(src.optString("url"))), new LinearLayout.LayoutParams(dp(200), dp(113)));
+            int plays = src.optInt("plays");
+            addCaption(card, h, plays + (plays == 1 ? " play" : " plays") + " \u00B7 " + ago(src.optLong("time")), 200);
+            card.setOnClickListener(v -> {
+                Intent it = new Intent(this, BrowseActivity.class);
+                it.putExtra("fromHome", true);
+                it.putExtra("source", h);
+                startActivity(it);
+            });
+            browseRow.addView(card);
+        }
+        addRow("Browse", browseRow, cards);
+
         // Continue: recent layouts
         JSONArray lays = Store.layouts(this);
         LinearLayout recentRow = cardRow();

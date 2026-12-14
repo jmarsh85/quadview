@@ -2,33 +2,5 @@
   "loginUrl": "https://www.bowltv.com/",
   "desktopMode": false,
   "videoOnly": false,
-  "presets": [
-    {
-      "name": "Test: 4 YouTube videos",
-      "audio": 0,
-      "panes": [
-        "https://www.youtube.com/embed/jfKfPfyJRdk?autoplay=1&mute=1&playsinline=1",
-        "https://www.youtube.com/embed/aqz-KE-bpKQ?autoplay=1&mute=1&playsinline=1",
-        "https://www.youtube.com/embed/eRsGyueVLvQ?autoplay=1&mute=1&playsinline=1",
-        "https://www.youtube.com/embed/R6MlUcmOul8?autoplay=1&mute=1&playsinline=1"
-      ]
-    },
-    {
-      "name": "Test: 2 YouTube side by side",
-      "panes": [
-        "https://www.youtube.com/embed/aqz-KE-bpKQ?autoplay=1&mute=1&playsinline=1",
-        "https://www.youtube.com/embed/eRsGyueVLvQ?autoplay=1&mute=1&playsinline=1"
-      ]
-    },
-    {
-      "name": "Test: DRM (Widevine) check",
-      "desktopMode": true,
-      "panes": ["https://bitmovin.com/demos/drm"]
-    },
-    {
-      "name": "BowlTV: example video",
-      "desktopMode": true,
-      "panes": ["https://www.bowltv.com/v/658303c8b7fd08a0174a18b8"]
-    }
-  ]
+  "presets": []
 }

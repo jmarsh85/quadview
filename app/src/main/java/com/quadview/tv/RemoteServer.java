@@ -137,11 +137,14 @@ final class RemoteServer {
             lib.put("local", Store.localPresets(app));
             lib.put("history", Store.history(app));
             lib.put("layouts", Store.layouts(app));
+            lib.put("searches", Store.searches(app));
+            lib.put("sources", Store.sources(app));
             send(out, 200, "application/json", lib.toString());
             return;
         }
         if (method.equals("GET") && path.equals("/api/yt")) {
             String qtext = param(query, "q").trim();
+            Store.recordSearch(app, qtext);
             JSONObject r = new JSONObject();
             r.put("results", qtext.isEmpty() ? new org.json.JSONArray()
                     : YouTubeSearch.search(qtext, "1".equals(param(query, "live"))));

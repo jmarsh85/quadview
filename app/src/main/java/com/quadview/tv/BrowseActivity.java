@@ -1,0 +1,634 @@
+package com.quadview.tv;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Browse panel on the TV. Slides over the grid (other panes keep playing) and returns
+ * the chosen link for one pane. Opened from home, it starts a new full-screen pane instead.
+ * Search covers history, YouTube and the links on the pane's own page; sources come from history.
+ */
+public class BrowseActivity extends Activity {
+
+    private static final int PANEL = 0xF20E1115;
+    private static final int SURFACE = 0xFF1A1F26;
+    private static final int TEXT = 0xFFEEF1F5;
+    private static final int MUTED = 0xFF8B93A0;
+    private static final int ACCENT = 0xFF4C9DFF;
+
+    private int pane, paneCount;
+    private boolean fromHome;
+    private String query = "";
+    private String filter = "all"; // all | youtube | live | page | host:<site>
+
+    private EditText search;
+    private LinearLayout chips, list;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Map<String, JSONArray> ytResults = new HashMap<>();
+    private String ytLoading = null;
+    private JSONArray pageLinks = null;
+    private boolean pageLoading = false;
+
+    private final Runnable rerender = this::renderList;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        pane = getIntent().getIntExtra("pane", 0);
+        paneCount = getIntent().getIntExtra("paneCount", 0);
+        fromHome = getIntent().getBooleanExtra("fromHome", false);
+        String source = getIntent().getStringExtra("source");
+        if (source != null && !source.isEmpty()) filter = "host:" + source;
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.HORIZONTAL);
+
+        View scrim = new View(this);
+        scrim.setBackgroundColor(fromHome ? 0xFF0B0D10 : 0x66000000);
+        root.addView(scrim, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, fromHome ? 0.18f : 0.36f));
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackgroundColor(PANEL);
+        panel.setPadding(dp(40), dp(32), dp(40), dp(16));
+        root.addView(panel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, fromHome ? 0.82f : 0.64f));
+
+        String heading = fromHome ? "Find something to play"
+                : pane < paneCount ? "Change pane " + (pane + 1) : "Add pane " + (pane + 1);
+        TextView title = text(heading, 24, TEXT, true);
+        panel.addView(title);
+        TextView hint = text("Search your history and YouTube, pick a source, or type a link. Back to cancel.", 13, MUTED, false);
+        hint.setPadding(0, dp(4), 0, dp(14));
+        panel.addView(hint);
+
+        search = new EditText(this);
+        search.setSingleLine(true);
+        search.setHint("Search or type a link");
+        search.setHintTextColor(0xFF5D6470);
+        search.setTextColor(TEXT);
+        search.setTextSize(18);
+        search.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        search.setPadding(dp(18), dp(12), dp(18), dp(12));
+        search.setBackground(selectable(SURFACE, dp(12), true));
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(Editable s) {
+                query = s.toString().trim();
+                ui.removeCallbacks(rerender);
+                ui.postDelayed(rerender, 250);
+            }
+        });
+        search.setOnEditorActionListener((v, action, e) -> {
+            boolean enter = e != null && e.getKeyCode() == KeyEvent.KEYCODE_ENTER && e.getAction() == KeyEvent.ACTION_DOWN;
+            if (action == EditorInfo.IME_ACTION_SEARCH || action == EditorInfo.IME_ACTION_DONE || enter) {
+                submit();
+                return true;
+            }
+            return false;
+        });
+        panel.addView(search, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setPadding(0, dp(14), 0, dp(6));
+        chipScroll.setClipToPadding(false);
+        chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chipScroll.addView(chips);
+        panel.addView(chipScroll);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, 0, 0, dp(40));
+        scroll.addView(list);
+        panel.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        setContentView(root);
+        getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+
+        renderChips();
+        renderList();
+        if (filter.startsWith("host:") && list.getChildCount() > 0) {
+            focusFirstRow();
+        } else {
+            search.requestFocus();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        QuadViewApp.visible++;
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        QuadViewApp.visible--;
+    }
+
+    // ---------- actions ----------
+
+    private void submit() {
+        if (query.isEmpty()) return;
+        if (looksLikeUrl(query)) {
+            choose(query.matches("(?i)^https?://.*") ? query : "https://" + query);
+            return;
+        }
+        Store.recordSearch(this, query);
+        if (filter.startsWith("host:") || filter.equals("page")) {
+            renderList();
+        } else {
+            fetchYouTube(query, filter.equals("live"));
+        }
+        focusFirstRow();
+    }
+
+    private void choose(String url) {
+        if (!query.isEmpty() && !looksLikeUrl(query)) Store.recordSearch(this, query);
+        if (fromHome) {
+            JSONObject cfg = Store.onlineConfig(this);
+            Intent i = new Intent(this, QuadActivity.class);
+            i.putExtra("urls", new String[]{url});
+            i.putExtra("desktop", cfg.optBoolean("desktopMode", false));
+            i.putExtra("videoOnly", cfg.optBoolean("videoOnly", false));
+            startActivity(i);
+        } else {
+            setResult(RESULT_OK, new Intent().putExtra("url", url).putExtra("pane", pane));
+        }
+        finish();
+    }
+
+    private void fetchYouTube(final String q, final boolean live) {
+        final String key = (live ? "L:" : "A:") + q.toLowerCase(Locale.US);
+        if (ytResults.containsKey(key) || key.equals(ytLoading)) {
+            renderList();
+            return;
+        }
+        ytLoading = key;
+        renderList();
+        new Thread(() -> {
+            JSONArray r;
+            try {
+                r = YouTubeSearch.search(q, live);
+            } catch (Exception e) {
+                r = new JSONArray();
+            }
+            final JSONArray res = r;
+            ui.post(() -> {
+                ytResults.put(key, res);
+                if (key.equals(ytLoading)) ytLoading = null;
+                if (q.equals(query)) renderList();
+            });
+        }).start();
+    }
+
+    private void loadPageLinks() {
+        if (pageLoading) return;
+        pageLoading = true;
+        new Thread(() -> {
+            JSONArray r;
+            try {
+                r = QuadActivity.pageLinks(pane);
+            } catch (Exception e) {
+                r = new JSONArray();
+            }
+            final JSONArray res = r;
+            ui.post(() -> {
+                pageLinks = res;
+                pageLoading = false;
+                renderList();
+            });
+        }).start();
+    }
+
+    // ---------- chips ----------
+
+    private void renderChips() {
+        chips.removeAllViews();
+        addChip("All", "all");
+        addChip("YouTube", "youtube");
+        addChip("Live", "live");
+        if (!fromHome && pane < paneCount) addChip("On this page", "page");
+        JSONArray sources = Store.sources(this);
+        for (int i = 0; i < sources.length() && i < 12; i++) {
+            JSONObject s = sources.optJSONObject(i);
+            if (s == null) continue;
+            String h = s.optString("host");
+            addChip(h + "  " + s.optInt("plays"), "host:" + h);
+        }
+    }
+
+    private void addChip(String label, final String key) {
+        TextView c = text(label, 15, key.equals(filter) ? ACCENT : 0xFFC9CED6, false);
+        c.setPadding(dp(16), dp(8), dp(16), dp(8));
+        c.setFocusable(true);
+        c.setClickable(true);
+        c.setSelected(key.equals(filter));
+        c.setBackground(chipBackground());
+        c.setOnClickListener(v -> {
+            filter = filter.equals(key) && !key.equals("all") ? "all" : key;
+            if (filter.equals("page")) pageLinks = null;
+            renderChips();
+            if (!query.isEmpty() && (filter.equals("youtube") || filter.equals("live") || filter.equals("all"))
+                    && !looksLikeUrl(query)) {
+                fetchYouTube(query, filter.equals("live"));
+            } else {
+                renderList();
+            }
+            // keep focus on the chip that was pressed
+            for (int i = 0; i < chips.getChildCount(); i++) {
+                View ch = chips.getChildAt(i);
+                if (key.equals(ch.getTag())) ch.requestFocus();
+            }
+        });
+        c.setTag(key);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(8);
+        chips.addView(c, lp);
+    }
+
+    // ---------- results ----------
+
+    private void renderList() {
+        View focused = getCurrentFocus();
+        boolean focusInList = focused != null && isInside(focused, list);
+        list.removeAllViews();
+        String q = query;
+
+        if (!q.isEmpty() && looksLikeUrl(q)) {
+            String url = q.matches("(?i)^https?://.*") ? q : "https://" + q;
+            section("Open link");
+            row(url, null, "Go to " + Store.host(url), url, false, null);
+        }
+
+        if (filter.equals("page")) {
+            section("Links on pane " + (pane + 1));
+            if (pageLinks == null) {
+                note("Loading links…");
+                loadPageLinks();
+            } else {
+                int shown = 0;
+                for (int i = 0; i < pageLinks.length(); i++) {
+                    JSONObject l = pageLinks.optJSONObject(i);
+                    if (l == null) continue;
+                    String t = l.optString("title"), u = l.optString("url");
+                    if (!matches(q, t, u)) continue;
+                    row(u, l.optString("img"), t.isEmpty() ? Store.host(u) : t, u.replaceFirst("^https?://(www\\.)?", ""), false, null);
+                    shown++;
+                }
+                if (shown == 0) note("No links found. Open a page with thumbnails (like a site's home page) in this pane first.");
+            }
+            finishRender(focusInList);
+            return;
+        }
+
+        if (filter.equals("youtube") || filter.equals("live")) {
+            youTubeSection(q, filter.equals("live"), true);
+            finishRender(focusInList);
+            return;
+        }
+
+        String host = filter.startsWith("host:") ? filter.substring(5) : null;
+        JSONArray hist = Store.history(this);
+
+        if (q.isEmpty() && host == null) {
+            JSONArray searches = Store.searches(this);
+            if (searches.length() > 0) {
+                section("Recent searches");
+                HorizontalScrollView hs = new HorizontalScrollView(this);
+                hs.setHorizontalScrollBarEnabled(false);
+                LinearLayout r = new LinearLayout(this);
+                for (int i = 0; i < searches.length() && i < 10; i++) {
+                    final String s = searches.optString(i);
+                    TextView c = text("↺  " + s, 15, 0xFFC9CED6, false);
+                    c.setPadding(dp(16), dp(8), dp(16), dp(8));
+                    c.setFocusable(true);
+                    c.setClickable(true);
+                    c.setBackground(chipBackground());
+                    c.setOnClickListener(v -> {
+                        search.setText(s);
+                        query = s;
+                        fetchYouTube(s, false);
+                    });
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.rightMargin = dp(8);
+                    r.addView(c, lp);
+                }
+                hs.addView(r);
+                list.addView(hs);
+            }
+        }
+
+        if (host != null) {
+            section(host);
+            row("https://" + host + "/", null, host + " home page", "Start from the site's front page", false, null);
+        } else if (q.isEmpty()) {
+            section("Recently played");
+        } else {
+            section("From your history");
+        }
+        int shown = 0, limit = host == null && !q.isEmpty() ? 8 : 40;
+        for (int i = 0; i < hist.length() && shown < limit; i++) {
+            JSONObject h = hist.optJSONObject(i);
+            if (h == null) continue;
+            String u = h.optString("url"), t = cleanTitle(h.optString("title"), u);
+            if (host != null && !Store.host(u).equals(host)) continue;
+            if (!matches(q, t, u)) continue;
+            int count = h.optInt("count", 1);
+            row(u, null, t, Store.host(u) + " · " + ago(h.optLong("time")) + (count > 1 ? " · played " + count + "×" : ""), false, null);
+            shown++;
+        }
+        if (shown == 0) note(q.isEmpty() ? "Things you play show up here." : "Nothing in your history matches.");
+
+        if (host == null && !q.isEmpty() && !looksLikeUrl(q)) youTubeSection(q, false, false);
+        finishRender(focusInList);
+    }
+
+    private void youTubeSection(String q, boolean live, boolean standalone) {
+        section(live ? "Live on YouTube" : "YouTube");
+        if (q.isEmpty()) {
+            note("Type a search above, then press Search on the keyboard.");
+            return;
+        }
+        String key = (live ? "L:" : "A:") + q.toLowerCase(Locale.US);
+        JSONArray res = ytResults.get(key);
+        if (res == null) {
+            if (key.equals(ytLoading)) {
+                note("Searching YouTube…");
+            } else {
+                final boolean fl = live;
+                row(null, null, "Search YouTube for “" + q + "”", "Press OK", false, v -> fetchYouTube(query, fl));
+            }
+            return;
+        }
+        if (res.length() == 0) {
+            note("No YouTube results.");
+            return;
+        }
+        for (int i = 0; i < res.length(); i++) {
+            JSONObject v = res.optJSONObject(i);
+            if (v == null) continue;
+            String sub = v.optString("channel");
+            boolean isLive = v.optBoolean("live");
+            String extra = isLive ? "LIVE" : v.optString("length");
+            if (!isLive && !v.optString("views").isEmpty()) sub += " · " + v.optString("views");
+            row(v.optString("url"), v.optString("thumb"), v.optString("title"), sub, isLive, null, extra);
+        }
+    }
+
+    private void finishRender(boolean focusInList) {
+        if (focusInList || getCurrentFocus() == null) focusFirstRow();
+    }
+
+    private void focusFirstRow() {
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View v = list.getChildAt(i);
+            if (v.isFocusable()) {
+                v.requestFocus();
+                return;
+            }
+            if (v instanceof HorizontalScrollView) {
+                View inner = ((HorizontalScrollView) v).getChildAt(0);
+                if (inner instanceof LinearLayout && ((LinearLayout) inner).getChildCount() > 0) {
+                    ((LinearLayout) inner).getChildAt(0).requestFocus();
+                    return;
+                }
+            }
+        }
+    }
+
+    // ---------- views ----------
+
+    private void section(String title) {
+        TextView t = text(title, 14, MUTED, true);
+        t.setPadding(dp(4), dp(18), 0, dp(8));
+        list.addView(t);
+    }
+
+    private void note(String s) {
+        TextView t = text(s, 15, 0xFF5D6470, false);
+        t.setPadding(dp(4), dp(6), 0, dp(6));
+        list.addView(t);
+    }
+
+    private void row(final String url, String img, String title, String sub, boolean live, View.OnClickListener click) {
+        row(url, img, title, sub, live, click, live ? "LIVE" : null);
+    }
+
+    private void row(final String url, String img, String title, String sub, boolean live,
+                     View.OnClickListener click, String badge) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setFocusable(true);
+        r.setClickable(true);
+        r.setPadding(dp(10), dp(8), dp(10), dp(8));
+        r.setBackground(selectable(0x00000000, dp(12), false));
+
+        FrameLayout thumb = new FrameLayout(this);
+        String key = url == null ? "?" : Store.host(url);
+        int hue = 0;
+        for (char ch : key.toCharArray()) hue = (hue * 31 + ch) % 360;
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{
+                Color.HSVToColor(new float[]{hue, .5f, .42f}), Color.HSVToColor(new float[]{(hue + 40) % 360, .5f, .22f})});
+        g.setCornerRadius(dp(8));
+        thumb.setBackground(g);
+        thumb.setClipToOutline(true);
+        TextView letter = text(url == null ? "⌕" : (key.isEmpty() ? "?" : key.substring(0, 1).toUpperCase(Locale.US)), 26, 0x88FFFFFF, true);
+        letter.setGravity(Gravity.CENTER);
+        thumb.addView(letter, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        String src = img != null && img.startsWith("http") ? img : ImageLoader.youTubeThumb(url);
+        if (src != null) {
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            ImageLoader.load(src, iv);
+        }
+        if (badge != null && !badge.isEmpty()) {
+            TextView b = text(badge, 11, Color.WHITE, true);
+            b.setPadding(dp(5), dp(1), dp(5), dp(1));
+            GradientDrawable bb = new GradientDrawable();
+            bb.setColor(live ? 0xFFFF4D4F : 0xCC000000);
+            bb.setCornerRadius(dp(4));
+            b.setBackground(bb);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, live ? Gravity.BOTTOM | Gravity.START : Gravity.BOTTOM | Gravity.END);
+            lp.setMargins(dp(5), 0, dp(5), dp(5));
+            thumb.addView(b, lp);
+        }
+        r.addView(thumb, new LinearLayout.LayoutParams(dp(144), dp(81)));
+
+        LinearLayout meta = new LinearLayout(this);
+        meta.setOrientation(LinearLayout.VERTICAL);
+        meta.setPadding(dp(16), 0, 0, 0);
+        TextView t = text(title, 17, TEXT, true);
+        t.setMaxLines(2);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        TextView s = text(sub, 13, MUTED, false);
+        s.setSingleLine(true);
+        s.setEllipsize(TextUtils.TruncateAt.END);
+        s.setPadding(0, dp(3), 0, 0);
+        meta.addView(t);
+        meta.addView(s);
+        r.addView(meta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        r.setOnClickListener(click != null ? click : v -> choose(url));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(4);
+        list.addView(r, lp);
+    }
+
+    private StateListDrawable selectable(int base, int radius, boolean outline) {
+        StateListDrawable s = new StateListDrawable();
+        GradientDrawable on = new GradientDrawable();
+        on.setColor(outline ? base : 0x26FFFFFF);
+        on.setCornerRadius(radius);
+        if (outline) on.setStroke(dp(2), ACCENT);
+        GradientDrawable off = new GradientDrawable();
+        off.setColor(base);
+        off.setCornerRadius(radius);
+        s.addState(new int[]{android.R.attr.state_focused}, on);
+        s.addState(new int[]{}, off);
+        return s;
+    }
+
+    private StateListDrawable chipBackground() {
+        StateListDrawable s = new StateListDrawable();
+        GradientDrawable focused = new GradientDrawable();
+        focused.setColor(0xFFEEF1F5);
+        focused.setCornerRadius(dp(20));
+        GradientDrawable selected = new GradientDrawable();
+        selected.setColor(0x334C9DFF);
+        selected.setStroke(dp(1), 0x884C9DFF);
+        selected.setCornerRadius(dp(20));
+        GradientDrawable normal = new GradientDrawable();
+        normal.setColor(SURFACE);
+        normal.setCornerRadius(dp(20));
+        s.addState(new int[]{android.R.attr.state_focused}, focused);
+        s.addState(new int[]{android.R.attr.state_selected}, selected);
+        s.addState(new int[]{}, normal);
+        return s;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        // Chips turn dark text when focused (white background)
+        boolean r = super.dispatchKeyEvent(e);
+        View f = getCurrentFocus();
+        for (int i = 0; i < chips.getChildCount(); i++) {
+            View c = chips.getChildAt(i);
+            if (c instanceof TextView) {
+                boolean sel = String.valueOf(c.getTag()).equals(filter);
+                ((TextView) c).setTextColor(c == f ? 0xFF0B0D10 : sel ? ACCENT : 0xFFC9CED6);
+            }
+        }
+        recolorRecentChips(f);
+        return r;
+    }
+
+    private void recolorRecentChips(View f) {
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View v = list.getChildAt(i);
+            if (v instanceof HorizontalScrollView) {
+                View inner = ((HorizontalScrollView) v).getChildAt(0);
+                if (inner instanceof LinearLayout) {
+                    LinearLayout l = (LinearLayout) inner;
+                    for (int k = 0; k < l.getChildCount(); k++) {
+                        View c = l.getChildAt(k);
+                        if (c instanceof TextView) ((TextView) c).setTextColor(c == f ? 0xFF0B0D10 : 0xFFC9CED6);
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- helpers ----------
+
+    private static boolean isInside(View v, ViewGroup parent) {
+        android.view.ViewParent p = v.getParent();
+        while (p != null) {
+            if (p == parent) return true;
+            p = p.getParent();
+        }
+        return false;
+    }
+
+    static boolean looksLikeUrl(String s) {
+        s = s.trim();
+        return s.matches("(?i)^https?://\\S+") || s.matches("(?i)^([\\w-]+\\.)+[a-z]{2,}(/\\S*)?$");
+    }
+
+    private static boolean matches(String q, String... fields) {
+        if (q == null || q.isEmpty()) return true;
+        String hay = TextUtils.join(" ", fields).toLowerCase(Locale.US);
+        for (String w : q.toLowerCase(Locale.US).split("\\s+")) if (!hay.contains(w)) return false;
+        return true;
+    }
+
+    private static String cleanTitle(String t, String url) {
+        t = t == null ? "" : t.replace(" - YouTube", "").trim();
+        return t.isEmpty() || t.startsWith("http") ? Store.host(url) : t;
+    }
+
+    private static String ago(long t) {
+        if (t <= 0) return "";
+        long s = (System.currentTimeMillis() - t) / 1000;
+        if (s < 60) return "just now";
+        if (s < 3600) return (s / 60) + "m ago";
+        if (s < 86400) return (s / 3600) + "h ago";
+        return (s / 86400) + "d ago";
+    }
+
+    private TextView text(String s, int sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        return t;
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+}

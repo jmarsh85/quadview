@@ -316,7 +316,14 @@ function renderFilters() {
 }
 function setFilter(k) { filter = k; if (k === 'page') pageLinks = null; renderFilters(); render(); scheduleYt(); }
 
-function recent() { return store.get('qv-recent', []); }
+function recent() {
+  // Searches from this phone plus ones typed on the TV, newest first, no repeats
+  const seen = new Set(), out = [];
+  store.get('qv-recent', []).concat(lib.searches || []).forEach(s => {
+    const k = (s || '').toLowerCase(); if (k && !seen.has(k)) { seen.add(k); out.push(s); }
+  });
+  return out.slice(0, 10);
+}
 function rememberSearch() {
   const q = $('#q').value.trim(); if (!q || looksLikeUrl(q)) return;
   store.set('qv-recent', [q].concat(recent().filter(x => x.toLowerCase() !== q.toLowerCase())).slice(0, 10));
@@ -432,9 +439,20 @@ function render() {
   if (!q && filter === 'all') {
     const rs = recent();
     if (rs.length) {
-      c.append(section('Recent searches', ['Clear', () => { store.set('qv-recent', []); render(); }]));
+      c.append(section('Recent searches', ['Clear', () => { store.set('qv-recent', []); lib.searches = []; render(); }]));
       const chips = el('div', 'chips'); chips.style.marginTop = '0';
       rs.forEach(s => { const b = el('button', 'chip recent'); b.innerHTML = svg('clock'); b.append(el('span', null, s)); b.onclick = () => { $('#q').value = s; onQuery(); }; chips.append(b); });
+      c.append(chips);
+    }
+    const srcs = lib.sources || [];
+    if (srcs.length) {
+      c.append(section('Sources'));
+      const chips = el('div', 'chips'); chips.style.marginTop = '0';
+      srcs.slice(0, 12).forEach(s => {
+        const b = el('button', 'chip', s.host + ' \u00b7 ' + s.plays);
+        b.onclick = () => { $('#q').value = s.host; setFilter('history'); onQuery(); };
+        chips.append(b);
+      });
       c.append(chips);
     }
     const presets = allPresets();

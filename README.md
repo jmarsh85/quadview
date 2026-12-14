@@ -49,3 +49,10 @@ and the first time it asks you to allow QuadView to install apps.
 Click a pane with a mouse (or press Menu for the pointer) and a USB/Bluetooth keyboard types
 straight into the page: arrows, Enter and Tab work on suggestion lists. Remote Back to finish.
 The phone remote's "Type on the TV" box types into the selected field too.
+
+## In-app controls (build 7+)
+In the grid, **Menu** or **Back** opens the pane menu: change what's playing, add a pane,
+sound, full screen, pause, reload, click & type, save layout, close pane, exit to home.
+Left/right in the menu switches which pane it controls. "Change what's playing" opens the
+Browse panel (search history and YouTube, filter by source, links on the page, or type a link)
+while the other panes keep playing. Sources and suggestions come from your play history.

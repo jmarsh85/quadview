@@ -2,6 +2,7 @@ package com.quadview.tv;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -23,6 +24,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
@@ -286,6 +288,7 @@ public class QuadActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         wake();
+        if (menuPanel != null) return menuKey(e);
         return pointerMode ? pointerKey(e) : gridKey(e) || super.dispatchKeyEvent(e);
     }
 
@@ -322,7 +325,7 @@ public class QuadActivity extends Activity {
             case KeyEvent.KEYCODE_MENU:
             case KeyEvent.KEYCODE_SETTINGS:
             case KeyEvent.KEYCODE_BUTTON_Y:
-                if (up) setPointerMode(true);
+                if (up) openMenu();
                 return true;
 
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
@@ -339,7 +342,7 @@ public class QuadActivity extends Activity {
             case KeyEvent.KEYCODE_BACK:
                 if (up) {
                     if (fullscreen) toggleFullscreen();
-                    else finish();
+                    else openMenu(); // Exit is in the menu
                 }
                 return true;
         }
@@ -703,6 +706,228 @@ public class QuadActivity extends Activity {
         return o instanceof String ? new org.json.JSONArray((String) o) : new org.json.JSONArray();
     }
 
+    // ---------- in-app pane menu (same controls as the phone remote) ----------
+
+    private static final int REQ_BROWSE = 7;
+    private LinearLayout menuPanel;
+    private TextView menuHeader;
+    private boolean browsing = false;
+
+    private void openMenu() {
+        if (webs.isEmpty()) return;
+        if (menuPanel != null) closeMenu();
+        if (pointerMode) setPointerMode(false);
+        final int n = webs.size();
+
+        menuPanel = new LinearLayout(this);
+        menuPanel.setOrientation(LinearLayout.VERTICAL);
+        menuPanel.setPadding(dp(28), dp(28), dp(28), dp(20));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xF20E1115);
+        bg.setCornerRadii(new float[]{dp(20), dp(20), 0, 0, 0, 0, dp(20), dp(20)});
+        menuPanel.setBackground(bg);
+
+        menuHeader = new TextView(this);
+        menuHeader.setTextColor(0xFFEEF1F5);
+        menuHeader.setTextSize(20);
+        menuHeader.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        menuPanel.addView(menuHeader);
+        TextView sub = new TextView(this);
+        sub.setTextColor(0xFF8B93A0);
+        sub.setTextSize(13);
+        sub.setPadding(0, dp(2), 0, dp(14));
+        sub.setText(n > 1 ? "\u25C0 \u25B6 switch pane \u00B7 Back to close" : "Back to close");
+        menuPanel.addView(sub);
+        updateMenuHeader();
+
+        android.widget.ScrollView sc = new android.widget.ScrollView(this);
+        LinearLayout items = new LinearLayout(this);
+        items.setOrientation(LinearLayout.VERTICAL);
+        sc.addView(items);
+        menuPanel.addView(sc, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        View first = menuItem(items, "Change what's playing\u2026", "Search history, YouTube, sources or a link", () -> openBrowse(selected));
+        if (n < 4) menuItem(items, "Add a pane\u2026", "Becomes pane " + (n + 1), () -> openBrowse(n));
+        if (n > 1) menuItem(items, "Sound from this pane", null, () -> { setAudio(selected); closeMenu(); showLabel(selected); });
+        if (n > 1) menuItem(items, fullscreen ? "Back to grid" : "Full screen", null, () -> { closeMenu(); toggleFullscreen(); });
+        menuItem(items, "Pause / play", null, () -> { inject(webs.get(selected), "window.__qv.toggle();"); closeMenu(); });
+        menuItem(items, "Reload", null, () -> { webs.get(selected).reload(); closeMenu(); });
+        menuItem(items, "Click and type on the page", "Pointer, keyboard, sign-in", () -> { closeMenu(); setPointerMode(true); });
+        menuItem(items, "Save this layout\u2026", null, () -> { closeMenu(); saveDialog(); });
+        if (n > 1) menuItem(items, "Close this pane", null, () -> { closeMenu(); closePane(selected); });
+        menuItem(items, "Exit to home", null, this::finish);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(420), ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.Gravity.END);
+        root.addView(menuPanel, lp);
+        menuPanel.setTranslationX(dp(40));
+        menuPanel.setAlpha(0f);
+        menuPanel.animate().translationX(0).alpha(1f).setDuration(160).start();
+        first.requestFocus();
+    }
+
+    private void updateMenuHeader() {
+        if (menuHeader == null) return;
+        String t = selected < paneTitles.length && paneTitles[selected] != null && !paneTitles[selected].isEmpty()
+                ? paneTitles[selected] : hostOf(selected < paneUrls.length ? paneUrls[selected] : null);
+        menuHeader.setText("Pane " + (selected + 1) + (selected == audio && webs.size() > 1 ? "  \uD83D\uDD0A" : "")
+                + (t == null || t.isEmpty() ? "" : "  \u00B7  " + t));
+        menuHeader.setSingleLine(true);
+        menuHeader.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    }
+
+    private View menuItem(LinearLayout parent, String label, String hint, final Runnable action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setFocusable(true);
+        row.setClickable(true);
+        row.setPadding(dp(16), dp(12), dp(16), dp(12));
+        android.graphics.drawable.StateListDrawable st = new android.graphics.drawable.StateListDrawable();
+        android.graphics.drawable.GradientDrawable on = new android.graphics.drawable.GradientDrawable();
+        on.setColor(0xFFEEF1F5);
+        on.setCornerRadius(dp(12));
+        st.addState(new int[]{android.R.attr.state_focused}, on);
+        st.addState(new int[]{}, new android.graphics.drawable.ColorDrawable(0x00000000));
+        row.setBackground(st);
+        final TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextSize(17);
+        t.setTextColor(0xFFEEF1F5);
+        row.addView(t);
+        final TextView h = hint == null ? null : new TextView(this);
+        if (h != null) {
+            h.setText(hint);
+            h.setTextSize(12);
+            h.setTextColor(0xFF8B93A0);
+            row.addView(h);
+        }
+        row.setOnFocusChangeListener((v, has) -> {
+            t.setTextColor(has ? 0xFF0B0D10 : 0xFFEEF1F5);
+            if (h != null) h.setTextColor(has ? 0xFF3A414C : 0xFF8B93A0);
+        });
+        row.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(2);
+        parent.addView(row, lp);
+        return row;
+    }
+
+    private void closeMenu() {
+        if (menuPanel == null) return;
+        root.removeView(menuPanel);
+        menuPanel = null;
+        menuHeader = null;
+    }
+
+    private boolean menuKey(KeyEvent e) {
+        int code = e.getKeyCode();
+        boolean up = e.getAction() == KeyEvent.ACTION_UP;
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        switch (code) {
+            case KeyEvent.KEYCODE_BACK:
+            case KeyEvent.KEYCODE_MENU:
+            case KeyEvent.KEYCODE_SETTINGS:
+            case KeyEvent.KEYCODE_BUTTON_Y:
+                if (up) closeMenu();
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (down && webs.size() > 1) {
+                    int dir = code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1;
+                    selected = (selected + dir + webs.size()) % webs.size();
+                    if (fullscreen) {
+                        applyLayout();
+                        setAudio(selected);
+                    }
+                    updateBorders();
+                    updateMenuHeader();
+                }
+                return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    private void openBrowse(int pane) {
+        closeMenu();
+        browsing = true;
+        Intent i = new Intent(this, BrowseActivity.class);
+        i.putExtra("pane", pane);
+        i.putExtra("paneCount", webs.size());
+        startActivityForResult(i, REQ_BROWSE);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_BROWSE) return;
+        browsing = false;
+        if (resultCode == RESULT_OK && data != null) {
+            String url = data.getStringExtra("url");
+            int pane = data.getIntExtra("pane", selected);
+            if (url != null && !url.isEmpty()) handleRemote("load", pane, url);
+        }
+    }
+
+    /** Current link of every pane (falls back to the launch link while a page loads). */
+    private List<String> currentList() {
+        String[] cur = paneUrls;
+        String[] start = getIntent().getStringArrayExtra("urls");
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < webs.size(); i++) {
+            String u = i < cur.length && cur[i] != null ? cur[i] : (start != null && i < start.length ? start[i] : "about:blank");
+            out.add(u);
+        }
+        return out;
+    }
+
+    private void relaunch(List<String> urls, int newAudio) {
+        Intent i = new Intent(this, QuadActivity.class);
+        i.putExtra("urls", urls.toArray(new String[0]));
+        i.putExtra("audio", Math.max(0, Math.min(newAudio, urls.size() - 1)));
+        i.putExtra("videoOnly", videoOnly);
+        i.putExtra("desktop", desktop);
+        i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        startActivity(i);
+    }
+
+    private void closePane(int idx) {
+        List<String> urls = currentList();
+        if (urls.size() <= 1 || idx < 0 || idx >= urls.size()) return;
+        urls.remove(idx);
+        int a = audio == idx ? 0 : audio > idx ? audio - 1 : audio;
+        relaunch(urls, a);
+    }
+
+    private void saveDialog() {
+        final android.widget.EditText name = new android.widget.EditText(this);
+        name.setSingleLine(true);
+        name.setHint("Name, e.g. PBA Sunday");
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Save this layout")
+                .setView(name)
+                .setPositiveButton("Save", (d, w) -> {
+                    String n = name.getText().toString().trim();
+                    if (n.isEmpty()) return;
+                    try {
+                        JSONObject p = new JSONObject();
+                        p.put("name", n);
+                        org.json.JSONArray panes = new org.json.JSONArray();
+                        for (String u : currentList()) panes.put(u);
+                        p.put("panes", panes);
+                        p.put("audio", audio);
+                        p.put("desktopMode", desktop);
+                        p.put("videoOnly", videoOnly);
+                        Store.saveLocal(this, p);
+                        toast("Saved \u201C" + n + "\u201D");
+                    } catch (Exception ex) {
+                        toast("Couldn't save: " + ex.getMessage());
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     // ---------- pane labels ----------
 
     private final Runnable hideLabels = () -> {
@@ -866,12 +1091,14 @@ public class QuadActivity extends Activity {
         super.onPause();
         QuadViewApp.visible--;
         CookieManager.getInstance().flush(); // keep the sign-in
-        for (WebView w : webs) w.onPause();
+        // While the Browse panel is open on top, keep every pane playing
+        if (!browsing) for (WebView w : webs) w.onPause();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        browsing = false;
         QuadViewApp.visible++;
         for (WebView w : webs) w.onResume();
     }
