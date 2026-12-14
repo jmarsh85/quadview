@@ -51,34 +51,37 @@ public class QuadActivity extends Activity {
      * Injected into every page: controls sound (using YouTube's own player when present),
      * keeps panes playing unless you paused them, and the optional video-only view.
      */
-    private static final String SCRIPT =
-            "(function(){if(window.__qv)return;"
-            + "var q=window.__qv={muted:true,videoOnly:false,userPaused:false,hold:false};"
-            + "function big(){var b=null,a=0;document.querySelectorAll('video').forEach(function(v){"
-            + "var r=v.getBoundingClientRect(),s=r.width*r.height;if(s>a){a=s;b=v;}});return b;}"
-            + "function yt(){var p=document.getElementById('movie_player');"
-            + "return (p&&typeof p.mute==='function'&&typeof p.getPlayerState==='function')?p:null;}"
-            + "q.big=big;"
-            + "q.apply=function(){var p=yt();"
-            + "if(p){try{if(q.muted){if(!p.isMuted())p.mute();}else{if(p.isMuted())p.unMute();"
-            + "if(p.getVolume&&p.getVolume()<100)p.setVolume(100);}"
-            + "var st=p.getPlayerState();if((st===2||st===5)&&!q.userPaused&&!q.hold)p.playVideo();}catch(e){}}"
-            + "document.querySelectorAll('video,audio').forEach(function(v){"
-            + "if(v.muted!==q.muted)v.muted=q.muted;if(!q.muted&&v.volume<1)v.volume=1;"
-            + "if(!p&&v.paused&&!v.ended&&!q.userPaused&&!q.hold&&v.readyState>=2){"
-            + "var r=v.play();if(r&&r.catch)r.catch(function(){});}});"
-            + "if(q.videoOnly){var v=big();if(v&&!v.__qvFull){v.__qvFull=true;var s=v.style;"
-            + "s.setProperty('position','fixed','important');s.setProperty('top','0','important');"
-            + "s.setProperty('left','0','important');s.setProperty('width','100vw','important');"
-            + "s.setProperty('height','100vh','important');s.setProperty('z-index','2147483647','important');"
-            + "s.setProperty('background','#000','important');s.setProperty('object-fit','contain','important');"
-            + "document.documentElement.style.overflow='hidden';}}};"
-            + "q.toggle=function(){var p=yt(),v=big(),paused;"
-            + "if(p){paused=p.getPlayerState()!==1;}else{paused=v?v.paused:false;}"
-            + "q.userPaused=!paused;q.hold=false;"
-            + "if(p){if(paused)p.playVideo();else p.pauseVideo();}"
-            + "else if(v){if(paused)v.play();else v.pause();}};"
-            + "setInterval(function(){q.apply();},1500);})();";
+    private static String pageJs;
+
+    /** assets/page.js: sound, keep-playing, fill-pane, zoom and typing detection. */
+    private String pageScript() {
+        if (pageJs == null) pageJs = Store.readAsset(this, "page.js");
+        return pageJs;
+    }
+
+    // Per-pane settings, kept in the same order as webs
+    private final List<Boolean> fills = new ArrayList<>();
+    private final List<Float> zooms = new ArrayList<>();
+    private final java.util.Set<WebView> typingIn =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
+    /** Called from the page when a text box gains or loses focus. */
+    private class TypingBridge {
+        private final WebView w;
+
+        TypingBridge(WebView w) {
+            this.w = w;
+        }
+
+        @android.webkit.JavascriptInterface
+        public void typing(boolean on) {
+            if (on) typingIn.add(w); else typingIn.remove(w);
+        }
+    }
+
+    private boolean typingActive() {
+        return !webs.isEmpty() && selected < webs.size() && typingIn.contains(webs.get(selected));
+    }
 
     /** The grid currently on screen, for the phone remote. */
     static volatile QuadActivity current;
@@ -171,6 +174,7 @@ public class QuadActivity extends Activity {
         w.setBackgroundColor(Color.BLACK);
         w.setFocusable(false);
         w.setFocusableInTouchMode(false);
+        w.addJavascriptInterface(new TypingBridge(w), "QVT");
 
         w.setWebViewClient(new WebViewClient() {
             @Override
@@ -195,6 +199,17 @@ public class QuadActivity extends Activity {
         });
 
         w.setWebChromeClient(new WebChromeClient() {
+            // A site's own full-screen button: fill the screen with its player
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback callback) {
+                showCustom(w, view, callback);
+            }
+
+            @Override
+            public void onHideCustomView() {
+                exitCustom(false);
+            }
+
             @Override
             public void onPermissionRequest(PermissionRequest request) {
                 List<String> ok = new ArrayList<>();
@@ -243,9 +258,10 @@ public class QuadActivity extends Activity {
         int i = webs.indexOf(w);
         if (i < 0) return;
         boolean muted = i != audio;
-        String js = SCRIPT
-                + "window.__qv.muted=" + muted + ";"
-                + "window.__qv.videoOnly=" + videoOnly + ";"
+        String js = pageScript()
+                + ";window.__qv.muted=" + muted + ";"
+                + "window.__qv.videoOnly=" + (i < fills.size() ? fills.get(i) : videoOnly) + ";"
+                + "window.__qv.zoom=" + (i < zooms.size() ? zooms.get(i) : 1f) + ";"
                 + "window.__qv.apply();"
                 + (command == null ? "" : command);
         w.evaluateJavascript(js, null);
@@ -261,6 +277,8 @@ public class QuadActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         wake();
+        if (e.getKeyCode() == KeyEvent.KEYCODE_ESCAPE) e = asBack(e); // keyboard Esc works as Back
+        if (customView != null) return customKey(e);
         if (menuPanel != null) return menuKey(e);
         if (navMode) return navKey(e);
         return pointerMode ? pointerKey(e) : gridKey(e) || super.dispatchKeyEvent(e);
@@ -306,6 +324,66 @@ public class QuadActivity extends Activity {
             case KeyEvent.KEYCODE_MEDIA_PLAY:
             case KeyEvent.KEYCODE_MEDIA_PAUSE:
                 if (up) inject(webs.get(selected), "window.__qv.toggle();");
+                return true;
+
+            case KeyEvent.KEYCODE_1:
+            case KeyEvent.KEYCODE_2:
+            case KeyEvent.KEYCODE_3:
+            case KeyEvent.KEYCODE_4: {
+                int idx = code - KeyEvent.KEYCODE_1;
+                if (up && idx < webs.size()) {
+                    selected = idx;
+                    if (fullscreen) {
+                        applyLayout();
+                        setAudio(idx);
+                    }
+                    updateBorders();
+                    showLabel(idx);
+                }
+                return true;
+            }
+            case KeyEvent.KEYCODE_F:
+                if (up) toggleFullscreen();
+                return true;
+            case KeyEvent.KEYCODE_S:
+                if (up) {
+                    setAudio(selected);
+                    updateBorders();
+                    showLabel(selected);
+                }
+                return true;
+            case KeyEvent.KEYCODE_SPACE:
+                if (up) inject(webs.get(selected), "window.__qv.toggle();");
+                return true;
+            case KeyEvent.KEYCODE_B:
+                if (up) openBrowse(selected);
+                return true;
+            case KeyEvent.KEYCODE_A:
+                if (up && webs.size() < 4) openBrowse(webs.size());
+                return true;
+            case KeyEvent.KEYCODE_N:
+                if (up) setNavMode(true);
+                return true;
+            case KeyEvent.KEYCODE_P:
+                if (up) setPointerMode(true);
+                return true;
+            case KeyEvent.KEYCODE_M:
+                if (up) openMenu();
+                return true;
+            case KeyEvent.KEYCODE_V:
+                if (up) toggleFill(selected);
+                return true;
+            case KeyEvent.KEYCODE_EQUALS:
+            case KeyEvent.KEYCODE_PLUS:
+            case KeyEvent.KEYCODE_NUMPAD_ADD:
+                if (up) zoom(selected, 1);
+                return true;
+            case KeyEvent.KEYCODE_MINUS:
+            case KeyEvent.KEYCODE_NUMPAD_SUBTRACT:
+                if (up) zoom(selected, -1);
+                return true;
+            case KeyEvent.KEYCODE_0:
+                if (up) zoom(selected, 0);
                 return true;
 
             case KeyEvent.KEYCODE_MEDIA_REWIND:
@@ -418,6 +496,8 @@ public class QuadActivity extends Activity {
         llp.setMargins(dp(14), dp(12), dp(14), 0);
         f.addView(label, llp);
         labels.add(label);
+        fills.add(videoOnly);
+        zooms.add(1f);
         grid.addView(f, new FrameLayout.LayoutParams(0, 0));
         frames.add(f);
         webs.add(w);
@@ -444,12 +524,16 @@ public class QuadActivity extends Activity {
         if (webs.size() <= 1 || idx < 0 || idx >= webs.size()) return;
         if (navMode) setNavMode(false);
         if (pointerMode) setPointerMode(false);
+        if (customView != null) exitCustom(true);
         FrameLayout f = frames.remove(idx);
+        fills.remove(idx);
+        zooms.remove(idx);
         WebView w = webs.remove(idx);
         labels.remove(idx);
         if (idx < startUrls.size()) startUrls.remove(idx);
         grid.removeView(f);
         f.removeView(w);
+        typingIn.remove(w);
         w.destroy();
         if (audio == idx) audio = 0;
         else if (audio > idx) audio--;
@@ -579,7 +663,7 @@ public class QuadActivity extends Activity {
 
         // Keyboard keys (arrows, Enter, Tab, Esc, typing) go straight to the page,
         // so suggestion lists and forms work normally.
-        if (code != KeyEvent.KEYCODE_BACK && isRealKeyboard(e)) {
+        if (code != KeyEvent.KEYCODE_BACK && isRealKeyboard(e) && (!isArrowOrOk(code) || typingActive())) {
             return super.dispatchKeyEvent(e);
         }
 
@@ -787,7 +871,9 @@ public class QuadActivity extends Activity {
         sub.setTextColor(0xFF8B93A0);
         sub.setTextSize(13);
         sub.setPadding(0, dp(2), 0, dp(14));
-        sub.setText(n > 1 ? "\u25C0 \u25B6 switch pane \u00B7 Back to close" : "Back to close");
+        sub.setText((n > 1 ? "\u25C0 \u25B6 switch pane \u00B7 Back to close" : "Back to close")
+                + "\nKeys: 1\u20134 pane \u00B7 F full \u00B7 S sound \u00B7 Space pause \u00B7 N navigate"
+                + " \u00B7 B change \u00B7 A add \u00B7 V fill \u00B7 +/\u2212 zoom \u00B7 M menu \u00B7 Esc back");
         menuPanel.addView(sub);
         updateMenuHeader();
 
@@ -802,6 +888,14 @@ public class QuadActivity extends Activity {
         if (n > 1) menuItem(items, "Sound from this pane", null, () -> { setAudio(selected); closeMenu(); showLabel(selected); });
         if (n > 1) menuItem(items, fullscreen ? "Back to grid" : "Full screen", null, () -> { closeMenu(); toggleFullscreen(); });
         menuItem(items, "Pause / play", null, () -> { inject(webs.get(selected), "window.__qv.toggle();"); closeMenu(); });
+        boolean filled = selected < fills.size() && fills.get(selected);
+        menuItem(items, filled ? "Show the whole page" : "Fill pane with the video",
+                filled ? null : "For players whose full-screen button doesn't work", () -> { closeMenu(); toggleFill(selected); });
+        menuItem(items, "Zoom in", null, () -> zoom(selected, 1));
+        menuItem(items, "Zoom out", null, () -> zoom(selected, -1));
+        if (selected < zooms.size() && zooms.get(selected) != 1f) {
+            menuItem(items, "Reset zoom (" + Math.round(zooms.get(selected) * 100) + "%)", null, () -> { closeMenu(); zoom(selected, 0); });
+        }
         menuItem(items, "Reload", null, () -> { webs.get(selected).reload(); closeMenu(); });
         menuItem(items, "Navigate the page", "Arrows jump between links, OK opens", () -> { closeMenu(); setNavMode(true); });
         menuItem(items, "Pointer", "Click anywhere (video players, odd pages)", () -> { closeMenu(); setPointerMode(true); });
@@ -965,6 +1059,110 @@ public class QuadActivity extends Activity {
                 .show();
     }
 
+    // ---------- keyboard helpers ----------
+
+    private static KeyEvent asBack(KeyEvent e) {
+        return new KeyEvent(e.getDownTime(), e.getEventTime(), e.getAction(), KeyEvent.KEYCODE_BACK,
+                e.getRepeatCount(), e.getMetaState(), e.getDeviceId(), e.getScanCode(), e.getFlags(), e.getSource());
+    }
+
+    private static boolean isArrowOrOk(int code) {
+        return code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                || code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
+                || code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
+    }
+
+    // ---------- a site's own full-screen player ----------
+
+    private View customView;
+    private WebChromeClient.CustomViewCallback customCb;
+    private FrameLayout customFrame;
+    private boolean customEnteredFull = false;
+
+    private void showCustom(WebView w, View v, WebChromeClient.CustomViewCallback cb) {
+        int idx = webs.indexOf(w);
+        if (customView != null || idx < 0) {
+            cb.onCustomViewHidden();
+            return;
+        }
+        if (navMode) setNavMode(false);
+        if (pointerMode) setPointerMode(false);
+        closeMenu();
+        selected = idx;
+        customEnteredFull = !fullscreen && webs.size() > 1;
+        if (customEnteredFull) {
+            fullscreen = true;
+            layoutPanes();
+        }
+        setAudio(idx);
+        customView = v;
+        customCb = cb;
+        customFrame = frames.get(idx);
+        v.setBackgroundColor(Color.BLACK);
+        customFrame.addView(v, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        updateBorders();
+        toast("Full screen \u00B7 Back to return");
+    }
+
+    private void exitCustom(boolean tellPage) {
+        if (customView == null) return;
+        if (customFrame != null) customFrame.removeView(customView);
+        customView = null;
+        customFrame = null;
+        WebChromeClient.CustomViewCallback cb = customCb;
+        customCb = null;
+        if (tellPage && cb != null) cb.onCustomViewHidden();
+        if (customEnteredFull) {
+            fullscreen = false;
+            customEnteredFull = false;
+            layoutPanes();
+        }
+        updateBorders();
+    }
+
+    private boolean customKey(KeyEvent e) {
+        boolean up = e.getAction() == KeyEvent.ACTION_UP;
+        switch (e.getKeyCode()) {
+            case KeyEvent.KEYCODE_BACK:
+                if (up) exitCustom(true);
+                return true;
+            case KeyEvent.KEYCODE_SPACE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (up) inject(webs.get(selected), "window.__qv.toggle();");
+                return true;
+            case KeyEvent.KEYCODE_VOLUME_UP:
+            case KeyEvent.KEYCODE_VOLUME_DOWN:
+            case KeyEvent.KEYCODE_VOLUME_MUTE:
+                return super.dispatchKeyEvent(e);
+        }
+        return true;
+    }
+
+    // ---------- fill pane and zoom (for sites whose full-screen button doesn't work) ----------
+
+    private void toggleFill(int i) {
+        if (i < 0 || i >= fills.size()) return;
+        boolean on = !fills.get(i);
+        fills.set(i, on);
+        inject(webs.get(i), null);
+        toast(on ? "Video fills the pane (V again to undo)" : "Normal page view");
+    }
+
+    /** dir: 1 = zoom in, -1 = zoom out, 0 = reset. */
+    private void zoom(int i, int dir) {
+        if (i < 0 || i >= zooms.size()) return;
+        float z = zooms.get(i);
+        z = dir > 0 ? Math.min(3f, z * 1.15f) : dir < 0 ? Math.max(0.5f, z / 1.15f) : 1f;
+        z = Math.round(z * 100f) / 100f;
+        zooms.set(i, z);
+        inject(webs.get(i), null);
+        toast("Zoom " + Math.round(z * 100) + "%");
+    }
+
     // ---------- page navigation mode (arrows jump between links) ----------
 
     private boolean navMode = false;
@@ -1087,6 +1285,14 @@ public class QuadActivity extends Activity {
                 || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
         // A real keyboard types into the page (e.g. after opening a search box)
         if (isRealKeyboard(e) && !arrowOrOk && code != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e);
+        if (typingActive() && arrowOrOk && isRealKeyboard(e)) return super.dispatchKeyEvent(e);
+        if (typingActive() && code == KeyEvent.KEYCODE_BACK) {
+            if (up) {
+                webs.get(selected).evaluateJavascript("document.activeElement&&document.activeElement.blur()", null);
+                typingIn.remove(webs.get(selected));
+            }
+            return true;
+        }
 
         switch (code) {
             case KeyEvent.KEYCODE_BACK:
@@ -1280,6 +1486,18 @@ public class QuadActivity extends Activity {
                 }
                 break;
             }
+            case "fill":
+                toggleFill(target);
+                break;
+            case "zoomin":
+                zoom(target, 1);
+                break;
+            case "zoomout":
+                zoom(target, -1);
+                break;
+            case "zoomreset":
+                zoom(target, 0);
+                break;
             case "close":
                 finish();
                 return;

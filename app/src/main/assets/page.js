@@ -1,0 +1,82 @@
+(function () {
+  // Injected into every pane: sound, keep-playing, fill-pane, zoom, and "is the user typing?".
+  if (window.__qv) return;
+  var q = window.__qv = { muted: true, videoOnly: false, zoom: 1, userPaused: false, hold: false, filled: null };
+
+  function area(e) { var r = e.getBoundingClientRect(); return r.width * r.height; }
+  function bigVideo() {
+    var b = null, a = 0;
+    document.querySelectorAll('video').forEach(function (v) { var s = area(v); if (s > a) { a = s; b = v; } });
+    return b;
+  }
+  // What "fill pane" enlarges: the main video, or else the biggest embedded player frame
+  function fillTarget() {
+    var v = bigVideo();
+    if (v && area(v) > 40000) return v;
+    var b = null, a = 0;
+    document.querySelectorAll('iframe').forEach(function (f) { var s = area(f); if (s > 24000 && s > a) { a = s; b = f; } });
+    return b || v;
+  }
+  function yt() {
+    var p = document.getElementById('movie_player');
+    return (p && typeof p.mute === 'function' && typeof p.getPlayerState === 'function') ? p : null;
+  }
+  var FILL = { position: 'fixed', top: '0', left: '0', width: '100vw', height: '100vh', 'max-width': 'none',
+    'max-height': 'none', margin: '0', transform: 'none', 'z-index': '2147483647', background: '#000', 'object-fit': 'contain' };
+  function fill(e) {
+    if (e.__qvOrig === undefined) e.__qvOrig = e.getAttribute('style');
+    for (var k in FILL) e.style.setProperty(k, FILL[k], 'important');
+    document.documentElement.style.overflow = 'hidden';
+  }
+  function unfill(e) {
+    if (e.__qvOrig === null || e.__qvOrig === undefined) e.removeAttribute('style'); else e.setAttribute('style', e.__qvOrig);
+    e.__qvOrig = undefined;
+    document.documentElement.style.overflow = '';
+  }
+
+  q.big = bigVideo;
+  q.apply = function () {
+    var p = yt();
+    if (p) {
+      try {
+        if (q.muted) { if (!p.isMuted()) p.mute(); }
+        else { if (p.isMuted()) p.unMute(); if (p.getVolume && p.getVolume() < 100) p.setVolume(100); }
+        var st = p.getPlayerState();
+        if ((st === 2 || st === 5) && !q.userPaused && !q.hold) p.playVideo();
+      } catch (e) {}
+    }
+    document.querySelectorAll('video,audio').forEach(function (v) {
+      if (v.muted !== q.muted) v.muted = q.muted;
+      if (!q.muted && v.volume < 1) v.volume = 1;
+      if (!p && v.paused && !v.ended && !q.userPaused && !q.hold && v.readyState >= 2) {
+        var r = v.play(); if (r && r.catch) r.catch(function () {});
+      }
+    });
+    var t = q.videoOnly ? fillTarget() : null;
+    if (q.filled && (q.filled !== t || !document.documentElement.contains(q.filled))) { unfill(q.filled); q.filled = null; }
+    if (t && (q.filled !== t || t.style.position !== 'fixed')) { fill(t); q.filled = t; }
+    var z = q.zoom === 1 ? '' : String(q.zoom);
+    if (document.documentElement.style.zoom !== z) document.documentElement.style.zoom = z;
+  };
+  q.toggle = function () {
+    var p = yt(), v = bigVideo(), paused;
+    if (p) { paused = p.getPlayerState() !== 1; } else { paused = v ? v.paused : false; }
+    q.userPaused = !paused; q.hold = false;
+    if (p) { if (paused) p.playVideo(); else p.pauseVideo(); }
+    else if (v) { if (paused) v.play(); else v.pause(); }
+  };
+
+  // Tell the app when a text box has focus, so keyboard arrows/Enter go to it (suggestion lists)
+  function isText(e) {
+    if (!e) return false;
+    if (e.isContentEditable) return true;
+    if (e.tagName === 'TEXTAREA') return true;
+    if (e.tagName !== 'INPUT') return false;
+    return ['text', 'search', 'email', 'password', 'url', 'tel', 'number'].indexOf((e.type || 'text').toLowerCase()) >= 0;
+  }
+  function report() { try { if (window.QVT) QVT.typing(isText(document.activeElement)); } catch (e) {} }
+  document.addEventListener('focusin', report, true);
+  document.addEventListener('focusout', function () { setTimeout(report, 60); }, true);
+
+  setInterval(function () { q.apply(); }, 1500);
+})();
