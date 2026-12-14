@@ -57,6 +57,7 @@ public class PickerActivity extends Activity {
     private TextView remoteChip;
     private String source = "built-in";
     private int latestBuild = 0;
+    private JSONArray liveFavs = new JSONArray();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -111,6 +112,26 @@ public class PickerActivity extends Activity {
         remoteChip.setText(ip == null ? "Phone remote: no network"
                 : "Phone remote  ·  " + ip + ":" + RemoteServer.PORT);
         rebuild(); // pick up history from the grid you just left
+        checkLiveFavorites();
+    }
+
+    /** Looks up which favorite channels are live (cached for a few minutes) and shows them first. */
+    private void checkLiveFavorites() {
+        if (Store.favorites(this).length() == 0) return;
+        new Thread(() -> {
+            JSONArray all = YouTubeChannels.favoritesWithStatus(this, false);
+            JSONArray live = new JSONArray();
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject f = all.optJSONObject(i);
+                JSONObject st = f == null ? null : f.optJSONObject("status");
+                if (st != null && st.optBoolean("live")) live.put(f);
+            }
+            runOnUiThread(() -> {
+                boolean changed = !live.toString().equals(liveFavs.toString());
+                liveFavs = live;
+                if (changed) rebuild();
+            });
+        }).start();
     }
 
     @Override
@@ -200,6 +221,24 @@ public class PickerActivity extends Activity {
             addRow("New version", single(u), cards);
         }
 
+        // Live now from favorite YouTube channels
+        if (liveFavs.length() > 0) {
+            LinearLayout liveRow = cardRow();
+            for (int i = 0; i < liveFavs.length(); i++) {
+                JSONObject f = liveFavs.optJSONObject(i);
+                JSONObject st = f == null ? null : f.optJSONObject("status");
+                if (st == null) continue;
+                JSONObject p = new JSONObject();
+                try {
+                    p.put("panes", new JSONArray().put(st.optString("url")));
+                } catch (Exception ignored) {
+                }
+                liveRow.addView(layoutCard(cfg, p, st.optString("title", f.optString("name")),
+                        "\uD83D\uDD34 LIVE \u00B7 " + f.optString("name"), "live:" + f.optString("id")));
+            }
+            addRow("Live now from your favorites", liveRow, cards);
+        }
+
         // Browse: search plus the sites you've played from (built from history)
         LinearLayout browseRow = cardRow();
         browseRow.addView(toolCard("\u2315", "Search & browse", "History, YouTube or a link", "tool:browse", v -> {
@@ -235,6 +274,12 @@ public class PickerActivity extends Activity {
             });
             browseRow.addView(card);
         }
+        browseRow.addView(toolCard("\u2605", "Favorites", Store.favorites(this).length() + " YouTube channels", "tool:favs", v -> {
+            Intent it = new Intent(this, BrowseActivity.class);
+            it.putExtra("fromHome", true);
+            it.putExtra("filter", "favs");
+            startActivity(it);
+        }));
         JSONArray sources = Store.sources(this);
         for (int i = 0; i < sources.length() && i < 10; i++) {
             final JSONObject src = sources.optJSONObject(i);

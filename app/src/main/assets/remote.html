@@ -305,7 +305,7 @@ async function playLayout(p) {
 }
 
 // ---------- search ----------
-const FILTERS = [['all', 'All'], ['saved', 'Saved'], ['history', 'History'], ['youtube', 'YouTube'], ['live', 'Live'], ['page', 'On page']];
+const FILTERS = [['all', 'All'], ['favs', '\u2605 Favorites'], ['saved', 'Saved'], ['history', 'History'], ['youtube', 'YouTube'], ['live', 'Live'], ['page', 'On page']];
 function renderFilters() {
   const f = $('#filters'); f.textContent = '';
   FILTERS.forEach(([k, label]) => {
@@ -420,6 +420,82 @@ function section(title, action) {
   return h;
 }
 
+// ---------- favorites ----------
+let favs = null, favLoading = false, chan = null, chanBack = 'favs';
+const chanCache = {};
+async function loadFavs(force) {
+  if (favLoading) return; favLoading = true;
+  try { const r = await fetch('/api/favorites' + (force ? '?refresh=1' : ''), { cache: 'no-store' }); favs = (await r.json()).favorites || []; }
+  catch (e) { favs = favs || []; }
+  favLoading = false; render();
+}
+function openChannel(id, name) {
+  if (filter !== 'chan') chanBack = filter;
+  chan = { id, name }; filter = 'chan'; renderFilters(); render(); window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+async function loadChannel(id, force) {
+  chanCache[id] = 'loading'; render();
+  try {
+    const r = await fetch('/api/channel?id=' + encodeURIComponent(id) + (force ? '&refresh=1' : ''), { cache: 'no-store' });
+    const j = await r.json(); chanCache[id] = r.ok ? j : { error: j.error || 'Error ' + r.status };
+  } catch (e) { chanCache[id] = { error: 'Can\u2019t reach the TV' }; }
+  render();
+}
+async function addFav(input) {
+  toast('Adding\u2026');
+  const j = await api('/api/favorites/add', { channel: input });
+  if (j) { toast('Added ' + ((j.channel || {}).name || 'channel')); favs = null; loadFavs(false); }
+}
+function handleLike(q) { return /^@[\w.\-]+$/.test(q) || /youtube\.com\/(@|channel\/|c\/)/i.test(q); }
+function liveRows(c, list, q) {
+  const live = (list || []).filter(f => f.status && (f.status.live || f.status.upcoming) && matches(q || '', f.name, f.handle, f.status.title));
+  live.forEach(f => c.append(linkRow({ url: f.status.url, title: f.status.title || f.name, img: f.status.thumb, live: f.status.live,
+    len: f.status.live ? '' : 'SOON', sub: f.name + (f.status.live ? ' \u00b7 live now' : ' \u00b7 upcoming') })));
+  return live.length;
+}
+function channelRow(id, name, avatar, sub, badge) {
+  const r = el('div', 'row');
+  const th = thumbFor('', avatar, name); th.style.width = '54px'; th.style.borderRadius = '50%';
+  if (badge) th.append(el('span', 'live', badge));
+  const m = el('div', 'meta'); m.append(el('div', 't', name), el('div', 's', sub));
+  const b = el('button', 'send', '\u203a');
+  r.onclick = () => openChannel(id, name); b.onclick = e => { e.stopPropagation(); openChannel(id, name); };
+  r.append(th, m, b); return r;
+}
+function renderFavs(c, q) {
+  if (handleLike(q)) { c.append(section('Add a channel')); const r = linkRow({ url: '', title: 'Add ' + q + ' to favorites', sub: 'Looks the channel up on YouTube' }); r.onclick = () => addFav(q); r.querySelector('.send').onclick = e => { e.stopPropagation(); addFav(q); }; c.append(r); }
+  if (favs === null) { c.append(section('Favorite channels'), el('div', 'spinner')); loadFavs(false); return; }
+  if (!favs.length) { c.append(section('Favorite channels'), el('div', 'empty-note', 'No favorites yet. Search YouTube for a channel and tap it, then \u2605 Add. Or type its @handle here.')); return; }
+  const tmp = el('div'); const n = liveRows(tmp, favs, q);
+  if (n) { c.append(section('Live and upcoming')); c.append(...tmp.childNodes); }
+  c.append(section('Favorite channels', ['Check again', () => { favs = null; render(); loadFavs(true); }]));
+  favs.filter(f => matches(q, f.name, f.handle)).forEach(f => {
+    const st = f.status || {};
+    c.append(channelRow(f.id, f.name, f.avatar, (st.live ? 'Live now' : st.upcoming ? 'Upcoming' : (f.handle || 'Channel')) + ' \u00b7 recent videos', st.live ? 'LIVE' : ''));
+  });
+}
+function renderChannel(c) {
+  const back = el('button', 'chip', '\u2039 Back'); back.onclick = () => { filter = chanBack === 'chan' ? 'favs' : chanBack; chan = null; renderFilters(); render(); };
+  c.append(back);
+  c.append(section(chan.name || 'Channel'));
+  const d = chanCache[chan.id];
+  if (!d) { loadChannel(chan.id, false); c.append(el('div', 'spinner')); return; }
+  if (d === 'loading') { c.append(el('div', 'spinner')); return; }
+  if (d.error) { c.append(el('div', 'empty-note', 'Couldn\u2019t load this channel: ' + d.error)); return; }
+  const st = d.status || {};
+  if (st.live || st.upcoming) c.append(linkRow({ url: st.url, title: st.title || 'Live stream', img: st.thumb, live: st.live, len: st.live ? '' : 'SOON', sub: st.live ? 'Live now' : 'Upcoming' }));
+  const fb = el('button', 'btn small' + (d.favorite ? ' danger' : ' primary'), d.favorite ? 'Remove from favorites' : '\u2605 Add to favorites');
+  fb.style.margin = '6px 6px 4px';
+  fb.onclick = async () => {
+    const ok = d.favorite ? await api('/api/favorites/remove', { id: chan.id }) : await api('/api/favorites/add', { channel: chan.id });
+    if (ok) { d.favorite = !d.favorite; favs = null; toast(d.favorite ? 'Added to favorites' : 'Removed'); render(); }
+  };
+  c.append(fb);
+  c.append(section('Recent videos'));
+  (d.videos || []).forEach(v => c.append(linkRow({ url: v.url, title: v.title, img: v.thumb, sub: ago(v.time) + (v.views ? ' \u00b7 ' + Number(v.views).toLocaleString() + ' views' : '') })));
+  if (!(d.videos || []).length) c.append(el('div', 'empty-note', 'No recent videos.'));
+}
+
 // ---------- main list ----------
 function allPresets() {
   return (lib.local || []).map(p => Object.assign({ _local: true }, p))
@@ -436,7 +512,14 @@ function render() {
     return;
   }
 
+  if (filter === 'chan' && chan) { renderChannel(c); return; }
+  if (filter === 'favs') { renderFavs(c, q); return; }
+
   if (!q && filter === 'all') {
+    if (favs && favs.some(f => f.status && f.status.live)) {
+      c.append(section('Live now from your favorites'));
+      liveRows(c, favs.filter(f => f.status && f.status.live), '');
+    }
     const rs = recent();
     if (rs.length) {
       c.append(section('Recent searches', ['Clear', () => { store.set('qv-recent', []); lib.searches = []; render(); }]));
@@ -521,8 +604,10 @@ function render() {
     const res = ytCache[(live ? 'L:' : 'A:') + q.toLowerCase()];
     if (!res) c.append(el('div', 'spinner'));
     else if (!res.length) c.append(el('div', 'empty-note', 'No YouTube results.'));
-    else res.forEach(v => c.append(linkRow({ url: v.url, title: v.title, img: v.thumb, live: v.live, len: v.length,
-      sub: [v.channel, v.live ? 'Live now' : v.views].filter(Boolean).join(' · ') })));
+    else res.forEach(v => c.append(v.type === 'channel'
+      ? channelRow(v.id, v.title, v.thumb, ['Channel', v.handle, v.subs].filter(Boolean).join(' \u00b7 '), '')
+      : linkRow({ url: v.url, title: v.title, img: v.thumb, live: v.live, len: v.length,
+          sub: [v.channel, v.live ? 'Live now' : v.views].filter(Boolean).join(' \u00b7 ') })));
   }
   if (!q && (filter === 'youtube' || filter === 'live')) c.append(el('div', 'empty-note', 'Type to search YouTube.'));
 }
@@ -635,14 +720,16 @@ $('#q').addEventListener('keydown', e => {
   e.preventDefault();
   const q = $('#q').value.trim();
   if (!q) return;
-  if (looksLikeUrl(q)) { sendUrl(/^https?:\/\//i.test(q) ? q : 'https://' + q); }
+  if (filter === 'favs' && handleLike(q)) { addFav(q); }
+  else if (looksLikeUrl(q)) { sendUrl(/^https?:\/\//i.test(q) ? q : 'https://' + q); }
   else { rememberSearch(); clearTimeout(ytTimer); if (['all', 'youtube', 'live'].includes(filter)) fetchYt(q, filter === 'live'); }
   $('#q').blur();
 });
 $('#qx').onclick = () => { $('#q').value = ''; onQuery(); $('#q').focus(); };
 $('#moreBtn').onclick = openMore;
 renderFilters(); renderSeg(); renderMap(); render();
-refreshState(); refreshAll();
+refreshState(); refreshAll(); loadFavs(false);
+setInterval(() => loadFavs(false), 180000);
 setInterval(refreshState, 3000);
 setInterval(refreshAll, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshState(); refreshAll(); } });

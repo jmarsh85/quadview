@@ -215,6 +215,53 @@ final class Store {
         }
     }
 
+    // ---------- favorite YouTube channels ----------
+
+    static JSONArray favorites(Context c) {
+        try {
+            return new JSONArray(prefs(c).getString("favorites", "[]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    static JSONObject favorite(Context c, String id) {
+        JSONArray f = favorites(c);
+        for (int i = 0; i < f.length(); i++) {
+            JSONObject o = f.optJSONObject(i);
+            if (o != null && o.optString("id").equals(id)) return o;
+        }
+        return null;
+    }
+
+    /** Adds (or refreshes) a channel: {id, name, handle, avatar}. */
+    static synchronized void addFavorite(Context c, JSONObject ch) throws JSONException {
+        String id = ch.optString("id");
+        if (id.isEmpty()) throw new JSONException("No channel id");
+        JSONArray old = favorites(c), out = new JSONArray();
+        boolean replaced = false;
+        for (int i = 0; i < old.length(); i++) {
+            JSONObject o = old.getJSONObject(i);
+            if (o.optString("id").equals(id)) {
+                out.put(ch);
+                replaced = true;
+            } else {
+                out.put(o);
+            }
+        }
+        if (!replaced) out.put(ch);
+        prefs(c).edit().putString("favorites", out.toString()).apply();
+    }
+
+    static synchronized void removeFavorite(Context c, String id) throws JSONException {
+        JSONArray old = favorites(c), out = new JSONArray();
+        for (int i = 0; i < old.length(); i++) {
+            JSONObject o = old.getJSONObject(i);
+            if (!o.optString("id").equals(id)) out.put(o);
+        }
+        prefs(c).edit().putString("favorites", out.toString()).apply();
+    }
+
     // ---------- quick links ----------
 
     private static final String DEFAULT_QUICK_LINKS = "["

@@ -63,10 +63,12 @@ final class YouTubeSearch {
             JSONObject o = (JSONObject) node;
             JSONObject vr = o.optJSONObject("videoRenderer");
             if (vr != null) add(vr, out);
+            JSONObject cr = o.optJSONObject("channelRenderer");
+            if (cr != null) addChannel(cr, out);
             Iterator<String> keys = o.keys();
             while (keys.hasNext()) {
                 String k = keys.next();
-                if (!k.equals("videoRenderer")) walk(o.opt(k), out, max);
+                if (!k.equals("videoRenderer") && !k.equals("channelRenderer")) walk(o.opt(k), out, max);
             }
         } else if (node instanceof JSONArray) {
             JSONArray a = (JSONArray) node;
@@ -88,6 +90,31 @@ final class YouTubeSearch {
             r.put("views", text(vr.optJSONObject("shortViewCountText")));
             r.put("live", raw.contains("BADGE_STYLE_TYPE_LIVE_NOW") || raw.contains("\"style\":\"LIVE\""));
             r.put("thumb", "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg");
+            out.put(r);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** A channel in the results, so it can be opened and added to favorites. */
+    private static void addChannel(JSONObject cr, JSONArray out) {
+        String id = cr.optString("channelId", "");
+        if (!id.startsWith("UC")) return;
+        try {
+            JSONObject r = new JSONObject();
+            r.put("type", "channel");
+            r.put("id", id);
+            r.put("title", text(cr.optJSONObject("title")));
+            String handle = text(cr.optJSONObject("subscriberCountText"));
+            String subs = text(cr.optJSONObject("videoCountText"));
+            if (!handle.startsWith("@")) { String t = handle; handle = subs; subs = t; }
+            r.put("handle", handle.startsWith("@") ? handle : "");
+            r.put("subs", subs);
+            JSONObject th = cr.optJSONObject("thumbnail");
+            JSONArray ts = th == null ? null : th.optJSONArray("thumbnails");
+            if (ts != null && ts.length() > 0) {
+                String u = ts.getJSONObject(ts.length() - 1).optString("url");
+                r.put("thumb", u.startsWith("//") ? "https:" + u : u);
+            }
             out.put(r);
         } catch (Exception ignored) {
         }

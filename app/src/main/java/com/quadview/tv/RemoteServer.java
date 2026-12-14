@@ -152,6 +152,17 @@ final class RemoteServer {
             send(out, 200, "application/json", r.toString());
             return;
         }
+        if (method.equals("GET") && path.equals("/api/favorites")) {
+            JSONObject r = new JSONObject();
+            r.put("favorites", YouTubeChannels.favoritesWithStatus(app, "1".equals(param(query, "refresh"))));
+            send(out, 200, "application/json", r.toString());
+            return;
+        }
+        if (method.equals("GET") && path.equals("/api/channel")) {
+            send(out, 200, "application/json",
+                    YouTubeChannels.channel(app, param(query, "id"), "1".equals(param(query, "refresh"))).toString());
+            return;
+        }
         if (method.equals("GET") && path.equals("/api/links")) {
             int pane = -1;
             try {
@@ -179,6 +190,17 @@ final class RemoteServer {
                 }
                 case "/api/save":
                     Store.saveLocal(app, j);
+                    QuadViewApp.presetsChanged();
+                    break;
+                case "/api/favorites/add": {
+                    JSONObject ch = YouTubeChannels.resolve(j.optString("channel"));
+                    Store.addFavorite(app, ch);
+                    res.put("channel", ch);
+                    QuadViewApp.presetsChanged();
+                    break;
+                }
+                case "/api/favorites/remove":
+                    Store.removeFavorite(app, j.optString("id"));
                     QuadViewApp.presetsChanged();
                     break;
                 case "/api/history/clear":

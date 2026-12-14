@@ -61,6 +61,14 @@ public class BrowseActivity extends Activity {
     private JSONArray pageLinks = null;
     private boolean pageLoading = false;
 
+    // Favorites / channel drill-in
+    private JSONArray favStatus = null;
+    private boolean favLoading = false;
+    private final Map<String, JSONObject> chanData = new HashMap<>();
+    private final java.util.Set<String> chanLoading = new java.util.HashSet<>();
+    private final Map<String, String> chanNames = new HashMap<>();
+    private String backFilter = "favs";
+
     private final Runnable rerender = this::renderList;
 
     @Override
@@ -72,6 +80,8 @@ public class BrowseActivity extends Activity {
         fromHome = getIntent().getBooleanExtra("fromHome", false);
         String source = getIntent().getStringExtra("source");
         if (source != null && !source.isEmpty()) filter = "host:" + source;
+        String startFilter = getIntent().getStringExtra("filter");
+        if (startFilter != null && !startFilter.isEmpty()) filter = startFilter;
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
@@ -168,6 +178,19 @@ public class BrowseActivity extends Activity {
 
     private void submit() {
         if (query.isEmpty()) return;
+        if (query.matches("^@[\\w.\\-]+$")) { // a YouTube @handle: open that channel
+            final String h = query;
+            note("Looking up " + h + "\u2026");
+            new Thread(() -> {
+                try {
+                    JSONObject ch = YouTubeChannels.resolve(h);
+                    ui.post(() -> openChannel(ch.optString("id"), ch.optString("name")));
+                } catch (Exception e) {
+                    ui.post(() -> toast("Couldn't find " + h));
+                }
+            }).start();
+            return;
+        }
         if (looksLikeUrl(query)) {
             choose(query.matches("(?i)^https?://.*") ? query : "https://" + query);
             return;
@@ -270,6 +293,7 @@ public class BrowseActivity extends Activity {
         addChip("All", "all");
         addChip("YouTube", "youtube");
         addChip("Live", "live");
+        addChip("\u2605 Favorites", "favs");
         if (!fromHome && pane < paneCount) addChip("On this page", "page");
         java.util.Set<String> seen = new java.util.HashSet<>();
         JSONArray quick = Store.quickLinks(this);
@@ -332,6 +356,17 @@ public class BrowseActivity extends Activity {
             String url = q.matches("(?i)^https?://.*") ? q : "https://" + q;
             section("Open link");
             row(url, null, "Go to " + Store.host(url), url, false, null);
+        }
+
+        if (filter.equals("favs")) {
+            favoritesSection(q);
+            finishRender(focusInList);
+            return;
+        }
+        if (filter.startsWith("chan:")) {
+            channelSection(filter.substring(5));
+            finishRender(focusInList);
+            return;
         }
 
         if (filter.equals("page")) {
@@ -468,12 +503,201 @@ public class BrowseActivity extends Activity {
         for (int i = 0; i < res.length(); i++) {
             JSONObject v = res.optJSONObject(i);
             if (v == null) continue;
+            if ("channel".equals(v.optString("type"))) {
+                final String cid = v.optString("id"), nm = v.optString("title");
+                String csub = "Channel" + (v.optString("handle").isEmpty() ? "" : " \u00B7 " + v.optString("handle"))
+                        + (v.optString("subs").isEmpty() ? "" : " \u00B7 " + v.optString("subs"));
+                row(null, v.optString("thumb"), nm, csub, false, x -> openChannel(cid, nm), "\u203A");
+                continue;
+            }
             String sub = v.optString("channel");
             boolean isLive = v.optBoolean("live");
             String extra = isLive ? "LIVE" : v.optString("length");
             if (!isLive && !v.optString("views").isEmpty()) sub += " · " + v.optString("views");
             row(v.optString("url"), v.optString("thumb"), v.optString("title"), sub, isLive, null, extra);
         }
+    }
+
+    // ---------- favorites ----------
+
+    private void favoritesSection(String q) {
+        boolean handleLike = q.matches("^@[\\w.\\-]+$") || q.matches("(?i).*youtube\\.com/(@|channel/|c/).*");
+        if (handleLike) {
+            section("Add a channel");
+            final String hq = q;
+            row(null, null, "Add " + q + " to favorites", "Looks the channel up on YouTube", false, v -> addFavorite(hq), null);
+        }
+        if (favStatus == null) {
+            section("Favorite channels");
+            note("Checking who's live\u2026");
+            loadFavorites(false);
+            return;
+        }
+        if (favStatus.length() == 0) {
+            section("Favorite channels");
+            note("No favorites yet. Search YouTube for a channel, open it and choose Add to favorites, "
+                    + "or type its @handle above and press Search.");
+            return;
+        }
+        boolean anyLive = false;
+        for (int i = 0; i < favStatus.length(); i++) {
+            JSONObject f = favStatus.optJSONObject(i);
+            JSONObject st = f == null ? null : f.optJSONObject("status");
+            if (st == null || !(st.optBoolean("live") || st.optBoolean("upcoming"))) continue;
+            if (!matches(q, f.optString("name"), f.optString("handle"), st.optString("title"))) continue;
+            if (!anyLive) section("Live and upcoming");
+            anyLive = true;
+            boolean live = st.optBoolean("live");
+            String sub = f.optString("name") + (live ? " \u00B7 live now" : " \u00B7 starts " + when(st.optLong("start")));
+            row(st.optString("url"), st.optString("thumb"), st.optString("title", f.optString("name")), sub, live, null,
+                    live ? "LIVE" : "SOON");
+        }
+        section("Favorite channels");
+        for (int i = 0; i < favStatus.length(); i++) {
+            final JSONObject f = favStatus.optJSONObject(i);
+            if (f == null || !matches(q, f.optString("name"), f.optString("handle"))) continue;
+            JSONObject st = f.optJSONObject("status");
+            boolean live = st != null && st.optBoolean("live");
+            boolean up = st != null && st.optBoolean("upcoming");
+            String sub = live ? "Live now" : up ? "Upcoming" : f.optString("handle", "Channel");
+            final String id = f.optString("id"), nm = f.optString("name");
+            row(null, f.optString("avatar"), nm, sub + " \u00B7 recent videos", live, v -> openChannel(id, nm),
+                    live ? "LIVE" : "\u203A");
+        }
+        row(null, null, "Check again", "Refresh live status", false, v -> {
+            favStatus = null;
+            renderList();
+            loadFavorites(true);
+        }, null);
+    }
+
+    private void loadFavorites(final boolean force) {
+        if (favLoading) return;
+        favLoading = true;
+        new Thread(() -> {
+            JSONArray r = YouTubeChannels.favoritesWithStatus(this, force);
+            ui.post(() -> {
+                favStatus = r;
+                favLoading = false;
+                if (filter.equals("favs")) renderList();
+            });
+        }).start();
+    }
+
+    private void addFavorite(final String input) {
+        toast("Adding\u2026");
+        new Thread(() -> {
+            try {
+                JSONObject ch = YouTubeChannels.resolve(input);
+                Store.addFavorite(this, ch);
+                ui.post(() -> {
+                    toast("Added " + ch.optString("name"));
+                    search.setText("");
+                    favStatus = null;
+                    renderList();
+                });
+            } catch (Exception e) {
+                ui.post(() -> toast("Couldn't add: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private void openChannel(String id, String name) {
+        if (id == null || id.isEmpty()) return;
+        if (!filter.startsWith("chan:")) backFilter = filter;
+        chanNames.put(id, name);
+        filter = "chan:" + id;
+        renderChips();
+        renderList();
+        focusFirstRow();
+    }
+
+    private void channelSection(final String id) {
+        section(chanNames.containsKey(id) ? chanNames.get(id) : "Channel");
+        JSONObject d = chanData.get(id);
+        if (d == null) {
+            note("Loading channel\u2026");
+            loadChannel(id, false);
+            return;
+        }
+        if (d.has("error")) {
+            note("Couldn't load this channel: " + d.optString("error"));
+            return;
+        }
+        JSONObject st = d.optJSONObject("status");
+        if (st != null && st.optBoolean("live")) {
+            row(st.optString("url"), st.optString("thumb"), st.optString("title", "Live stream"), "Live now", true, null, "LIVE");
+        } else if (st != null && st.optBoolean("upcoming")) {
+            row(st.optString("url"), st.optString("thumb"), st.optString("title", "Upcoming stream"),
+                    "Starts " + when(st.optLong("start")), false, null, "SOON");
+        }
+        final JSONObject ch = d.optJSONObject("channel");
+        final boolean fav = d.optBoolean("favorite");
+        row(null, ch == null ? null : ch.optString("avatar"), fav ? "Remove from favorites" : "\u2605  Add to favorites",
+                ch == null ? "" : ch.optString("handle"), false, v -> {
+                    try {
+                        if (fav) Store.removeFavorite(this, id);
+                        else if (ch != null) Store.addFavorite(this, ch);
+                        d.put("favorite", !fav);
+                        favStatus = null;
+                        toast(fav ? "Removed" : "Added to favorites");
+                    } catch (Exception ignored) {
+                    }
+                    renderList();
+                }, null);
+        JSONArray vids = d.optJSONArray("videos");
+        section("Recent videos");
+        if (vids == null || vids.length() == 0) note("No recent videos.");
+        for (int i = 0; vids != null && i < vids.length(); i++) {
+            JSONObject v = vids.optJSONObject(i);
+            if (v == null) continue;
+            String sub = ago(v.optLong("time")) + (v.has("views") ? " \u00B7 " + v.optLong("views") + " views" : "");
+            row(v.optString("url"), v.optString("thumb"), v.optString("title"), sub, false, null);
+        }
+    }
+
+    private void loadChannel(final String id, final boolean force) {
+        if (!chanLoading.add(id)) return;
+        new Thread(() -> {
+            JSONObject r;
+            try {
+                r = YouTubeChannels.channel(this, id, force);
+            } catch (Exception e) {
+                r = new JSONObject();
+                try {
+                    r.put("error", e.getMessage());
+                } catch (Exception ignored) {
+                }
+            }
+            final JSONObject res = r;
+            ui.post(() -> {
+                chanData.put(id, res);
+                chanLoading.remove(id);
+                if (filter.equals("chan:" + id)) renderList();
+            });
+        }).start();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (filter.startsWith("chan:")) { // back from a channel to where you came from
+            filter = backFilter == null || backFilter.startsWith("chan:") ? "favs" : backFilter;
+            renderChips();
+            renderList();
+            focusFirstRow();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    private static String when(long t) {
+        if (t <= 0) return "soon";
+        return android.text.format.DateUtils.getRelativeTimeSpanString(t, System.currentTimeMillis(),
+                android.text.format.DateUtils.MINUTE_IN_MILLIS).toString();
+    }
+
+    private void toast(String s) {
+        android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show();
     }
 
     private void finishRender(boolean focusInList) {
