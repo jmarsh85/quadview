@@ -225,16 +225,16 @@ public class PickerActivity extends Activity {
         if (liveFavs.length() > 0) {
             LinearLayout liveRow = cardRow();
             for (int i = 0; i < liveFavs.length(); i++) {
-                JSONObject f = liveFavs.optJSONObject(i);
-                JSONObject st = f == null ? null : f.optJSONObject("status");
+                JSONObject lf = liveFavs.optJSONObject(i);
+                JSONObject st = lf == null ? null : lf.optJSONObject("status");
                 if (st == null) continue;
                 JSONObject p = new JSONObject();
                 try {
                     p.put("panes", new JSONArray().put(st.optString("url")));
                 } catch (Exception ignored) {
                 }
-                liveRow.addView(layoutCard(cfg, p, st.optString("title", f.optString("name")),
-                        "\uD83D\uDD34 LIVE \u00B7 " + f.optString("name"), "live:" + f.optString("id")));
+                liveRow.addView(layoutCard(cfg, p, st.optString("title", lf.optString("name")),
+                        "\uD83D\uDD34 LIVE \u00B7 " + lf.optString("name"), "live:" + lf.optString("id")));
             }
             addRow("Live now from your favorites", liveRow, cards);
         }
