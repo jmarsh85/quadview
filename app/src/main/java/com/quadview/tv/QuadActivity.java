@@ -92,12 +92,13 @@ public class QuadActivity extends Activity {
     private volatile String[] paneTitles = new String[0];
     private final List<android.widget.TextView> labels = new ArrayList<>();
     private final List<WebView> webs = new ArrayList<>();
-    private final List<LinearLayout> rows = new ArrayList<>();
-    private final List<View> fillers = new ArrayList<>();
+    /** Panes are positioned absolutely in this container, so adding, closing or going
+     *  full screen only moves them: nothing is reloaded and playback continues. */
+    private FrameLayout grid;
+    private final List<String> startUrls = new ArrayList<>();
 
     private FrameLayout root;
     private PointerView pointer;
-    private int cols = 1;
     private int selected = 0;
     private int audio = 0;
     private boolean fullscreen = false;
@@ -130,45 +131,11 @@ public class QuadActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
 
-        LinearLayout grid = new LinearLayout(this);
-        grid.setOrientation(LinearLayout.VERTICAL);
-
-        cols = n == 1 ? 1 : 2;
-        int rowCount = n <= 2 ? 1 : 2;
-        int idx = 0;
-        for (int r = 0; r < rowCount; r++) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            for (int c = 0; c < cols; c++) {
-                LinearLayout.LayoutParams cell =
-                        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-                if (idx < n) {
-                    FrameLayout f = new FrameLayout(this);
-                    f.setBackgroundColor(COLOR_NONE);
-                    WebView w = createWebView();
-                    f.addView(w, new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                    android.widget.TextView label = makeLabel();
-                    FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                            android.view.Gravity.TOP | android.view.Gravity.START);
-                    llp.setMargins(dp(14), dp(12), dp(14), 0);
-                    f.addView(label, llp);
-                    labels.add(label);
-                    row.addView(f, cell);
-                    frames.add(f);
-                    webs.add(w);
-                } else {
-                    View filler = new View(this);
-                    row.addView(filler, cell);
-                    fillers.add(filler);
-                }
-                idx++;
-            }
-            grid.addView(row, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-            rows.add(row);
-        }
+        grid = new FrameLayout(this);
+        for (int i = 0; i < n; i++) addPaneView();
+        grid.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol || b - t != ob - ot) v.post(this::layoutPanes);
+        });
 
         root.addView(grid, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -181,10 +148,13 @@ public class QuadActivity extends Activity {
 
         current = this;
         if (!loginMode) Store.recordLayout(this, java.util.Arrays.copyOf(urls, n));
-        for (int i = 0; i < n; i++) load(webs.get(i), urls[i]);
+        for (int i = 0; i < n; i++) {
+            startUrls.add(urls[i]);
+            load(webs.get(i), urls[i]);
+        }
         wake();
         updateBorders();
-        if (loginMode) root.post(() -> setPointerMode(true));
+        if (loginMode) root.post(() -> setNavMode(true));
     }
 
     private WebView createWebView() {
@@ -213,6 +183,9 @@ public class QuadActivity extends Activity {
                 inject(view, null);
                 recordUrls();
                 if (!loginMode) Store.recordVisit(QuadActivity.this, url, view.getTitle());
+                if (navMode && webs.indexOf(view) == selected) {
+                    view.postDelayed(() -> navCall("__qvNav.move('start')", null), 600);
+                }
             }
 
             @Override
@@ -289,6 +262,7 @@ public class QuadActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         wake();
         if (menuPanel != null) return menuKey(e);
+        if (navMode) return navKey(e);
         return pointerMode ? pointerKey(e) : gridKey(e) || super.dispatchKeyEvent(e);
     }
 
@@ -359,13 +333,14 @@ public class QuadActivity extends Activity {
             applyLayout();
             setAudio(selected);
         } else {
+            int cols = n == 1 ? 1 : 2, rowCount = n <= 2 ? 1 : 2;
             int col = selected % cols, row = selected / cols;
             if (code == KeyEvent.KEYCODE_DPAD_LEFT) col--;
             if (code == KeyEvent.KEYCODE_DPAD_RIGHT) col++;
             if (code == KeyEvent.KEYCODE_DPAD_UP) row--;
             if (code == KeyEvent.KEYCODE_DPAD_DOWN) row++;
             col = Math.max(0, Math.min(col, cols - 1));
-            row = Math.max(0, Math.min(row, rows.size() - 1));
+            row = Math.max(0, Math.min(row, rowCount - 1));
             int idx = row * cols + col;
             if (idx < n) selected = idx;
         }
@@ -381,35 +356,110 @@ public class QuadActivity extends Activity {
         updateBorders();
     }
 
-    /**
-     * Full screen shrinks the other panes to 1 pixel instead of hiding them.
-     * Hidden pages get paused by the browser engine; 1-pixel ones keep playing.
-     */
     private void applyLayout() {
-        int one = 1;
-        for (int i = 0; i < frames.size(); i++) {
+        layoutPanes();
+    }
+
+    /**
+     * Places each pane: 1 = full, 2 = side by side, 3-4 = quarters.
+     * Full screen gives the selected pane the whole screen and shrinks the others to
+     * 1 pixel behind it (hidden pages get paused by the browser engine; 1-pixel ones keep playing).
+     */
+    private void layoutPanes() {
+        if (grid == null) return;
+        int W = grid.getWidth(), H = grid.getHeight();
+        if (W == 0 || H == 0) return;
+        int n = frames.size();
+        for (int i = 0; i < n; i++) {
+            int x, y, w, h;
+            if (fullscreen && n > 1) {
+                boolean big = i == selected;
+                x = 0;
+                y = 0;
+                w = big ? W : 1;
+                h = big ? H : 1;
+            } else if (n == 1) {
+                x = 0; y = 0; w = W; h = H;
+            } else if (n == 2) {
+                x = i == 0 ? 0 : W / 2;
+                y = 0;
+                w = i == 0 ? W / 2 : W - W / 2;
+                h = H;
+            } else {
+                int col = i % 2, row = i / 2;
+                x = col == 0 ? 0 : W / 2;
+                y = row == 0 ? 0 : H / 2;
+                w = col == 0 ? W / 2 : W - W / 2;
+                h = row == 0 ? H / 2 : H - H / 2;
+            }
             FrameLayout f = frames.get(i);
-            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) f.getLayoutParams();
-            boolean big = !fullscreen || i == selected;
-            lp.width = big ? 0 : one;
-            lp.weight = big ? 1f : 0f;
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) f.getLayoutParams();
+            lp.width = w;
+            lp.height = h;
+            lp.leftMargin = x;
+            lp.topMargin = y;
+            lp.gravity = android.view.Gravity.TOP | android.view.Gravity.START;
             f.setLayoutParams(lp);
         }
-        for (View filler : fillers) {
-            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) filler.getLayoutParams();
-            lp.width = 0;
-            lp.weight = fullscreen ? 0f : 1f;
-            filler.setLayoutParams(lp);
-        }
-        int selRow = cols == 0 ? 0 : selected / cols;
-        for (int r = 0; r < rows.size(); r++) {
-            LinearLayout row = rows.get(r);
-            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) row.getLayoutParams();
-            boolean big = !fullscreen || r == selRow;
-            lp.height = big ? 0 : one;
-            lp.weight = big ? 1f : 0f;
-            row.setLayoutParams(lp);
-        }
+        if (fullscreen && selected < n) frames.get(selected).bringToFront();
+    }
+
+    /** Creates a pane (frame + WebView + label) in the grid and returns its WebView. */
+    private WebView addPaneView() {
+        FrameLayout f = new FrameLayout(this);
+        f.setBackgroundColor(COLOR_NONE);
+        WebView w = createWebView();
+        f.addView(w, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView label = makeLabel();
+        FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP | android.view.Gravity.START);
+        llp.setMargins(dp(14), dp(12), dp(14), 0);
+        f.addView(label, llp);
+        labels.add(label);
+        grid.addView(f, new FrameLayout.LayoutParams(0, 0));
+        frames.add(f);
+        webs.add(w);
+        return w;
+    }
+
+    /** Adds a pane without touching the others (they keep playing). */
+    private void addPane(String url) {
+        if (webs.size() >= 4) return;
+        if (fullscreen) fullscreen = false;
+        WebView w = addPaneView();
+        startUrls.add(url);
+        selected = webs.size() - 1;
+        layoutPanes();
+        load(w, url);
+        recordUrls();
+        Store.recordLayout(this, currentList().toArray(new String[0]));
+        updateBorders();
+        showLabel(selected);
+    }
+
+    /** Closes one pane in place; the rest keep playing. */
+    private void closePane(int idx) {
+        if (webs.size() <= 1 || idx < 0 || idx >= webs.size()) return;
+        if (navMode) setNavMode(false);
+        if (pointerMode) setPointerMode(false);
+        FrameLayout f = frames.remove(idx);
+        WebView w = webs.remove(idx);
+        labels.remove(idx);
+        if (idx < startUrls.size()) startUrls.remove(idx);
+        grid.removeView(f);
+        f.removeView(w);
+        w.destroy();
+        if (audio == idx) audio = 0;
+        else if (audio > idx) audio--;
+        if (selected >= webs.size()) selected = webs.size() - 1;
+        if (webs.size() <= 1) fullscreen = false;
+        layoutPanes();
+        setAudio(audio);
+        recordUrls();
+        updateBorders();
+        showLabel(selected);
     }
 
     // Outline drawn on top of the selected pane (no padding, so video keeps its full size).
@@ -443,7 +493,7 @@ public class QuadActivity extends Activity {
                 frames.get(i).setForeground(null);
                 continue;
             }
-            boolean faint = dim && !pointerMode;
+            boolean faint = dim && !pointerMode && !navMode;
             android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
             d.setColor(0x00000000);
             int alpha = faint ? 0x59 : 0xFF;
@@ -460,6 +510,7 @@ public class QuadActivity extends Activity {
 
     /** fromMouse: a real mouse is in use, so skip the on-screen dot and the tip. */
     private void setPointerMode(boolean on, boolean fromMouse) {
+        if (on && navMode) setNavMode(false);
         boolean wasOn = pointerMode;
         pointerMode = on;
         for (WebView other : webs) {
@@ -752,7 +803,8 @@ public class QuadActivity extends Activity {
         if (n > 1) menuItem(items, fullscreen ? "Back to grid" : "Full screen", null, () -> { closeMenu(); toggleFullscreen(); });
         menuItem(items, "Pause / play", null, () -> { inject(webs.get(selected), "window.__qv.toggle();"); closeMenu(); });
         menuItem(items, "Reload", null, () -> { webs.get(selected).reload(); closeMenu(); });
-        menuItem(items, "Click and type on the page", "Pointer, keyboard, sign-in", () -> { closeMenu(); setPointerMode(true); });
+        menuItem(items, "Navigate the page", "Arrows jump between links, OK opens", () -> { closeMenu(); setNavMode(true); });
+        menuItem(items, "Pointer", "Click anywhere (video players, odd pages)", () -> { closeMenu(); setPointerMode(true); });
         menuItem(items, "Save this layout\u2026", null, () -> { closeMenu(); saveDialog(); });
         if (n > 1) menuItem(items, "Close this pane", null, () -> { closeMenu(); closePane(selected); });
         menuItem(items, "Exit to home", null, this::finish);
@@ -872,31 +924,12 @@ public class QuadActivity extends Activity {
     /** Current link of every pane (falls back to the launch link while a page loads). */
     private List<String> currentList() {
         String[] cur = paneUrls;
-        String[] start = getIntent().getStringArrayExtra("urls");
         List<String> out = new ArrayList<>();
         for (int i = 0; i < webs.size(); i++) {
-            String u = i < cur.length && cur[i] != null ? cur[i] : (start != null && i < start.length ? start[i] : "about:blank");
+            String u = i < cur.length && cur[i] != null ? cur[i] : (i < startUrls.size() ? startUrls.get(i) : "about:blank");
             out.add(u);
         }
         return out;
-    }
-
-    private void relaunch(List<String> urls, int newAudio) {
-        Intent i = new Intent(this, QuadActivity.class);
-        i.putExtra("urls", urls.toArray(new String[0]));
-        i.putExtra("audio", Math.max(0, Math.min(newAudio, urls.size() - 1)));
-        i.putExtra("videoOnly", videoOnly);
-        i.putExtra("desktop", desktop);
-        i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        startActivity(i);
-    }
-
-    private void closePane(int idx) {
-        List<String> urls = currentList();
-        if (urls.size() <= 1 || idx < 0 || idx >= urls.size()) return;
-        urls.remove(idx);
-        int a = audio == idx ? 0 : audio > idx ? audio - 1 : audio;
-        relaunch(urls, a);
     }
 
     private void saveDialog() {
@@ -926,6 +959,200 @@ public class QuadActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    // ---------- page navigation mode (arrows jump between links) ----------
+
+    private boolean navMode = false;
+    private boolean hudFocus = false;
+    private int hudIndex = 0;
+    private LinearLayout navHud;
+    private final List<TextView> hudItems = new ArrayList<>();
+    private static String navJs;
+    private static final String[] HUD = {"\u25C0  Back", "\u25B6", "\u21BB", "\u2302  Home", "Pointer", "\u2713  Done"};
+
+    private void navCall(String call, android.webkit.ValueCallback<String> cb) {
+        if (webs.isEmpty()) return;
+        if (navJs == null) navJs = Store.readAsset(this, "nav.js");
+        webs.get(selected).evaluateJavascript(navJs + ";" + call, cb);
+    }
+
+    private void setNavMode(boolean on) {
+        if (on) {
+            if (pointerMode) setPointerMode(false);
+            closeMenu();
+            navMode = true;
+            hudFocus = false;
+            showHud();
+            navCall("__qvNav.move('start')", null);
+        } else {
+            navMode = false;
+            navCall("window.__qvNav&&__qvNav.stop()", null);
+            hideHud();
+            WebView w = webs.get(selected);
+            w.setFocusable(false);
+            w.setFocusableInTouchMode(false);
+        }
+        updateBorders();
+    }
+
+    private void showHud() {
+        hideHud();
+        navHud = new LinearLayout(this);
+        navHud.setOrientation(LinearLayout.HORIZONTAL);
+        navHud.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        navHud.setPadding(dp(14), dp(6), dp(6), dp(6));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xD90E1115);
+        bg.setCornerRadius(dp(22));
+        navHud.setBackground(bg);
+        TextView hint = new TextView(this);
+        hint.setText("Arrows jump \u00B7 OK opens \u00B7 Menu: toolbar");
+        hint.setTextColor(0xFF8B93A0);
+        hint.setTextSize(12);
+        hint.setPadding(0, 0, dp(10), 0);
+        navHud.addView(hint);
+        hudItems.clear();
+        for (String label : HUD) {
+            TextView t = new TextView(this);
+            t.setText(label);
+            t.setTextSize(13);
+            t.setPadding(dp(12), dp(6), dp(12), dp(6));
+            navHud.addView(t);
+            hudItems.add(t);
+        }
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
+        lp.bottomMargin = dp(14);
+        frames.get(selected).addView(navHud, lp);
+        renderHud();
+    }
+
+    private void hideHud() {
+        if (navHud != null && navHud.getParent() instanceof ViewGroup) ((ViewGroup) navHud.getParent()).removeView(navHud);
+        navHud = null;
+    }
+
+    private void renderHud() {
+        for (int i = 0; i < hudItems.size(); i++) {
+            TextView t = hudItems.get(i);
+            boolean on = hudFocus && i == hudIndex;
+            android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+            d.setColor(on ? 0xFFEEF1F5 : 0x00000000);
+            d.setCornerRadius(dp(16));
+            t.setBackground(d);
+            t.setTextColor(on ? 0xFF0B0D10 : 0xFFEEF1F5);
+        }
+        if (navHud != null) navHud.setAlpha(hudFocus ? 1f : 0.85f);
+    }
+
+    private void runHud(int i) {
+        WebView w = webs.get(selected);
+        switch (i) {
+            case 0:
+                if (w.canGoBack()) w.goBack(); else toast("No earlier page");
+                break;
+            case 1:
+                if (w.canGoForward()) w.goForward();
+                break;
+            case 2:
+                w.reload();
+                break;
+            case 3:
+                if (selected < startUrls.size()) load(w, startUrls.get(selected));
+                break;
+            case 4:
+                setNavMode(false);
+                setPointerMode(true);
+                return;
+            case 5:
+                setNavMode(false);
+                return;
+        }
+        hudFocus = false;
+        renderHud();
+    }
+
+    private boolean navKey(KeyEvent e) {
+        int code = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        boolean up = e.getAction() == KeyEvent.ACTION_UP;
+        boolean arrowOrOk = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                || code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
+                || code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
+        // A real keyboard types into the page (e.g. after opening a search box)
+        if (isRealKeyboard(e) && !arrowOrOk && code != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e);
+
+        switch (code) {
+            case KeyEvent.KEYCODE_BACK:
+                if (up) {
+                    if (hudFocus) {
+                        hudFocus = false;
+                        renderHud();
+                    } else {
+                        setNavMode(false);
+                    }
+                }
+                return true;
+            case KeyEvent.KEYCODE_MENU:
+            case KeyEvent.KEYCODE_SETTINGS:
+            case KeyEvent.KEYCODE_BUTTON_Y:
+                if (up) {
+                    hudFocus = !hudFocus;
+                    renderHud();
+                }
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                if (down) {
+                    if (hudFocus) {
+                        if (code == KeyEvent.KEYCODE_DPAD_LEFT) hudIndex = Math.max(0, hudIndex - 1);
+                        else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) hudIndex = Math.min(HUD.length - 1, hudIndex + 1);
+                        else hudFocus = false;
+                        renderHud();
+                    } else {
+                        String dir = code == KeyEvent.KEYCODE_DPAD_LEFT ? "left" : code == KeyEvent.KEYCODE_DPAD_RIGHT
+                                ? "right" : code == KeyEvent.KEYCODE_DPAD_UP ? "up" : "down";
+                        navCall("__qvNav.move('" + dir + "')", null);
+                    }
+                }
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                if (up) {
+                    if (hudFocus) {
+                        runHud(hudIndex);
+                    } else {
+                        navCall("__qvNav.click()", v -> {
+                            if (v != null && v.contains("input")) typeIntoPage();
+                        });
+                    }
+                }
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (up) inject(webs.get(selected), "window.__qv.toggle();");
+                return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    /** A text box on the page was opened: bring up the TV keyboard for it. */
+    private void typeIntoPage() {
+        final WebView w = webs.get(selected);
+        w.setFocusable(true);
+        w.setFocusableInTouchMode(true);
+        w.requestFocus();
+        w.postDelayed(() -> {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(w, 0);
+        }, 150);
     }
 
     // ---------- pane labels ----------
@@ -981,24 +1208,11 @@ public class QuadActivity extends Activity {
             if (url.isEmpty() || pane > 3) return;
             if (pane < webs.size()) {
                 load(webs.get(pane), url);
+                if (pane < startUrls.size()) startUrls.set(pane, url);
                 selected = pane;
                 updateBorders();
             } else {
-                // Adding a pane: reopen the grid with the extra link
-                String[] cur = paneUrls;
-                List<String> urls = new ArrayList<>();
-                for (int i = 0; i < webs.size(); i++) {
-                    String u = i < cur.length && cur[i] != null ? cur[i] : getIntent().getStringArrayExtra("urls")[i];
-                    urls.add(u);
-                }
-                urls.add(url);
-                android.content.Intent i = new android.content.Intent(this, QuadActivity.class);
-                i.putExtra("urls", urls.toArray(new String[0]));
-                i.putExtra("audio", audio);
-                i.putExtra("videoOnly", videoOnly);
-                i.putExtra("desktop", desktop);
-                i.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                startActivity(i);
+                addPane(url); // others keep playing
             }
             return;
         }

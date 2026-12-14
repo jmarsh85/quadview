@@ -56,3 +56,8 @@ sound, full screen, pause, reload, click & type, save layout, close pane, exit t
 Left/right in the menu switches which pane it controls. "Change what's playing" opens the
 Browse panel (search history and YouTube, filter by source, links on the page, or type a link)
 while the other panes keep playing. Sources and suggestions come from your play history.
+
+## Page navigation (build 8+)
+Pane menu → **Navigate the page**: arrows jump between links and buttons (highlighted in blue),
+OK opens. A small toolbar at the bottom of the pane has Back, Forward, Reload, Home, Pointer and Done:
+press Menu to move into it. Back leaves navigation. Adding or closing panes no longer reloads the others.
