@@ -56,7 +56,17 @@ public class BrowseActivity extends Activity {
     private EditText search;
     private LinearLayout chips, list;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final Map<String, JSONArray> ytResults = new HashMap<>();
+    private static final Map<String, JSONArray> ytResults = new HashMap<>(); // kept between openings
+
+    // Reopen where you left off (same search, filter and highlighted row) for 30 minutes
+    private static String lastQuery = "", lastFilter = "all", lastFocus = null;
+    private static long lastAt = 0;
+    private String restoreFocus = null, keepKey = null;
+
+    // Queue mode: OK adds to the pane's "Up next" list; Back returns them all
+    private boolean queueMode = false;
+    private final java.util.ArrayList<String> queuedUrls = new java.util.ArrayList<>();
+    private final java.util.ArrayList<String> queuedTitles = new java.util.ArrayList<>();
     private String ytLoading = null;
     private JSONArray pageLinks = null;
     private boolean pageLoading = false;
@@ -78,10 +88,18 @@ public class BrowseActivity extends Activity {
         pane = getIntent().getIntExtra("pane", 0);
         paneCount = getIntent().getIntExtra("paneCount", 0);
         fromHome = getIntent().getBooleanExtra("fromHome", false);
+        queueMode = getIntent().getBooleanExtra("queue", false);
         String source = getIntent().getStringExtra("source");
         if (source != null && !source.isEmpty()) filter = "host:" + source;
         String startFilter = getIntent().getStringExtra("filter");
         if (startFilter != null && !startFilter.isEmpty()) filter = startFilter;
+        boolean restore = (source == null || source.isEmpty()) && (startFilter == null || startFilter.isEmpty())
+                && System.currentTimeMillis() - lastAt < 30 * 60 * 1000;
+        if (restore) {
+            query = lastQuery;
+            filter = lastFilter;
+            restoreFocus = lastFocus;
+        }
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
@@ -96,11 +114,13 @@ public class BrowseActivity extends Activity {
         panel.setPadding(dp(40), dp(32), dp(40), dp(16));
         root.addView(panel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, fromHome ? 0.82f : 0.64f));
 
-        String heading = fromHome ? "Find something to play"
+        String heading = queueMode ? "Up next for pane " + (pane + 1) : fromHome ? "Find something to play"
                 : pane < paneCount ? "Change pane " + (pane + 1) : "Add pane " + (pane + 1);
         TextView title = text(heading, 24, TEXT, true);
         panel.addView(title);
-        TextView hint = text("Search your history and YouTube, pick a source, or type a link. Back to cancel.", 13, MUTED, false);
+        TextView hint = text(queueMode
+                ? "OK adds to the queue (add as many as you like). Back when done; they play in order as each one ends."
+                : "Search your history and YouTube, pick a source, or type a link. Back to cancel.", 13, MUTED, false);
         hint.setPadding(0, dp(4), 0, dp(14));
         panel.addView(hint);
 
@@ -122,6 +142,11 @@ public class BrowseActivity extends Activity {
                 ui.removeCallbacks(rerender);
                 ui.postDelayed(rerender, 250);
             }
+        });
+        if (hasHardwareKeyboard(this)) search.setShowSoftInputOnFocus(false);
+        search.setOnKeyListener((v, code, ev) -> {
+            if (ev.getAction() == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_DPAD_DOWN) hideKeyboard();
+            return false;
         });
         search.setOnEditorActionListener((v, action, e) -> {
             boolean enter = e != null && e.getKeyCode() == KeyEvent.KEYCODE_ENTER && e.getAction() == KeyEvent.ACTION_DOWN;
@@ -153,13 +178,60 @@ public class BrowseActivity extends Activity {
         setContentView(root);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
 
+        if (restore && !query.isEmpty()) {
+            search.setText(query);
+            search.setSelection(query.length());
+        }
         renderChips();
         renderList();
-        if (filter.startsWith("host:") && list.getChildCount() > 0) {
+        if (restoreFocus != null && focusKey(restoreFocus)) {
+            restoreFocus = null;
+        } else if (filter.startsWith("host:") && list.getChildCount() > 0) {
             focusFirstRow();
         } else {
             search.requestFocus();
         }
+    }
+
+    static boolean hasHardwareKeyboard(android.content.Context c) {
+        android.content.res.Configuration cfg = c.getResources().getConfiguration();
+        return cfg.keyboard == android.content.res.Configuration.KEYBOARD_QWERTY
+                && cfg.hardKeyboardHidden != android.content.res.Configuration.HARDKEYBOARDHIDDEN_YES;
+    }
+
+    private void hideKeyboard() {
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(search.getWindowToken(), 0);
+    }
+
+    private void saveState() {
+        lastQuery = query;
+        lastFilter = filter.equals("page") ? "all" : filter;
+        View f = getCurrentFocus();
+        lastFocus = f != null && f.getTag() != null && isInside(f, list) ? String.valueOf(f.getTag()) : null;
+        lastAt = System.currentTimeMillis();
+    }
+
+    /** Focus the row whose tag is key; true if found. */
+    private boolean focusKey(String key) {
+        if (key == null) return false;
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View v = list.getChildAt(i);
+            if (v.isFocusable() && key.equals(String.valueOf(v.getTag()))) {
+                v.requestFocus();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private View lastFocusable() {
+        for (int i = list.getChildCount() - 1; i >= 0; i--) {
+            View v = list.getChildAt(i);
+            if (v.isFocusable()) return v;
+        }
+        return null;
     }
 
     @Override
@@ -172,11 +244,14 @@ public class BrowseActivity extends Activity {
     protected void onPause() {
         super.onPause();
         QuadViewApp.visible--;
+        saveState();
+        hideKeyboard();
     }
 
     // ---------- actions ----------
 
     private void submit() {
+        hideKeyboard();
         if (query.isEmpty()) return;
         if (query.matches("^@[\\w.\\-]+$")) { // a YouTube @handle: open that channel
             final String h = query;
@@ -210,7 +285,12 @@ public class BrowseActivity extends Activity {
 
     /** nav: open with page navigation on (for site pages you'll click around in). */
     private void choose(String url, boolean nav) {
+        if (queueMode) {
+            chooseRow(url, Store.host(url));
+            return;
+        }
         if (!query.isEmpty() && !looksLikeUrl(query)) Store.recordSearch(this, query);
+        saveState();
         if (fromHome) {
             JSONObject cfg = Store.onlineConfig(this);
             JSONObject ql = Store.quickLinkFor(this, Store.host(url));
@@ -224,6 +304,19 @@ public class BrowseActivity extends Activity {
             setResult(RESULT_OK, new Intent().putExtra("url", url).putExtra("pane", pane).putExtra("nav", nav));
         }
         finish();
+    }
+
+    /** A result was picked: play it, or in queue mode add it to "Up next" and stay open. */
+    private void chooseRow(String url, String title) {
+        if (url == null) return;
+        if (queueMode) {
+            if (!query.isEmpty() && !looksLikeUrl(query)) Store.recordSearch(this, query);
+            queuedUrls.add(url);
+            queuedTitles.add(title == null ? Store.host(url) : title);
+            toast("Up next (" + queuedUrls.size() + "): " + (title == null ? Store.host(url) : title));
+            return;
+        }
+        choose(url);
     }
 
     /** Quick link row: sites with sections open their own view (a sub-menu); others open directly. */
@@ -294,6 +387,7 @@ public class BrowseActivity extends Activity {
         addChip("YouTube", "youtube");
         addChip("Live", "live");
         addChip("\u2605 Favorites", "favs");
+        addChip("Searches", "searches");
         if (!fromHome && pane < paneCount) addChip("On this page", "page");
         java.util.Set<String> seen = new java.util.HashSet<>();
         JSONArray quick = Store.quickLinks(this);
@@ -349,6 +443,7 @@ public class BrowseActivity extends Activity {
     private void renderList() {
         View focused = getCurrentFocus();
         boolean focusInList = focused != null && isInside(focused, list);
+        keepKey = focusInList && focused.getTag() != null ? String.valueOf(focused.getTag()) : null;
         list.removeAllViews();
         String q = query;
 
@@ -358,6 +453,27 @@ public class BrowseActivity extends Activity {
             row(url, null, "Go to " + Store.host(url), url, false, null);
         }
 
+        if (filter.equals("searches")) {
+            JSONArray all = Store.searches(this);
+            section("Search history");
+            int n = 0;
+            for (int i = 0; i < all.length(); i++) {
+                String t = all.optString(i);
+                if (!matches(q, t)) continue;
+                searchRow(t);
+                n++;
+            }
+            if (n == 0) note(all.length() == 0 ? "Searches you make show up here." : "No past searches match.");
+            if (all.length() > 0) {
+                row(null, null, "Clear search history", "Removes the list above", false, v -> {
+                    Store.clearSearches(this);
+                    renderList();
+                    search.requestFocus();
+                }, null);
+            }
+            finishRender(focusInList);
+            return;
+        }
         if (filter.equals("favs")) {
             favoritesSection(q);
             finishRender(focusInList);
@@ -411,32 +527,28 @@ public class BrowseActivity extends Activity {
             }
         }
 
-        if (q.isEmpty() && host == null) {
-            JSONArray searches = Store.searches(this);
-            if (searches.length() > 0) {
+        JSONArray searches = Store.searches(this);
+        if (host == null && searches.length() > 0) {
+            if (q.isEmpty()) {
                 section("Recent searches");
-                HorizontalScrollView hs = new HorizontalScrollView(this);
-                hs.setHorizontalScrollBarEnabled(false);
-                LinearLayout r = new LinearLayout(this);
-                for (int i = 0; i < searches.length() && i < 10; i++) {
-                    final String s = searches.optString(i);
-                    TextView c = text("↺  " + s, 15, 0xFFC9CED6, false);
-                    c.setPadding(dp(16), dp(8), dp(16), dp(8));
-                    c.setFocusable(true);
-                    c.setClickable(true);
-                    c.setBackground(chipBackground());
-                    c.setOnClickListener(v -> {
-                        search.setText(s);
-                        query = s;
-                        fetchYouTube(s, false);
-                    });
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    lp.rightMargin = dp(8);
-                    r.addView(c, lp);
+                for (int i = 0; i < searches.length() && i < 5; i++) searchRow(searches.optString(i));
+                if (searches.length() > 5) {
+                    row(null, null, "All searches (" + searches.length() + ")", "Your search history", false, v -> {
+                        filter = "searches";
+                        renderChips();
+                        renderList();
+                        focusFirstRow();
+                    }, "\u203A");
                 }
-                hs.addView(r);
-                list.addView(hs);
+            } else if (!looksLikeUrl(q)) {
+                int shownS = 0;
+                for (int i = 0; i < searches.length() && shownS < 3; i++) {
+                    String t = searches.optString(i);
+                    if (t.equalsIgnoreCase(q) || !t.toLowerCase(Locale.US).contains(q.toLowerCase(Locale.US))) continue;
+                    if (shownS == 0) section("Previous searches");
+                    searchRow(t);
+                    shownS++;
+                }
             }
         }
 
@@ -516,6 +628,26 @@ public class BrowseActivity extends Activity {
             if (!isLive && !v.optString("views").isEmpty()) sub += " · " + v.optString("views");
             row(v.optString("url"), v.optString("thumb"), v.optString("title"), sub, isLive, null, extra);
         }
+    }
+
+    // ---------- search history ----------
+
+    private void searchRow(final String term) {
+        row(null, null, "\u21BA  " + term, "Search again", false, v -> rerunSearch(term), null);
+        View last = list.getChildAt(list.getChildCount() - 1);
+        if (last != null) last.setTag("s:" + term);
+    }
+
+    private void rerunSearch(String term) {
+        hideKeyboard();
+        if (!filter.equals("youtube") && !filter.equals("live")) filter = "all";
+        renderChips();
+        search.setText(term);
+        search.setSelection(term.length());
+        query = term;
+        Store.recordSearch(this, term);
+        fetchYouTube(term, filter.equals("live"));
+        focusFirstRow();
     }
 
     // ---------- favorites ----------
@@ -687,6 +819,11 @@ public class BrowseActivity extends Activity {
             focusFirstRow();
             return;
         }
+        if (queueMode && !queuedUrls.isEmpty()) {
+            setResult(RESULT_OK, new Intent().putExtra("pane", pane)
+                    .putExtra("queueUrls", queuedUrls.toArray(new String[0]))
+                    .putExtra("queueTitles", queuedTitles.toArray(new String[0])));
+        }
         super.onBackPressed();
     }
 
@@ -701,6 +838,11 @@ public class BrowseActivity extends Activity {
     }
 
     private void finishRender(boolean focusInList) {
+        if (restoreFocus != null && focusKey(restoreFocus)) {
+            restoreFocus = null;
+            return;
+        }
+        if (focusInList && focusKey(keepKey)) return;
         if (focusInList || getCurrentFocus() == null) focusFirstRow();
     }
 
@@ -796,7 +938,8 @@ public class BrowseActivity extends Activity {
         meta.addView(s);
         r.addView(meta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        r.setOnClickListener(click != null ? click : v -> choose(url));
+        r.setTag(url != null ? url : "t:" + title);
+        r.setOnClickListener(click != null ? click : v -> chooseRow(url, title));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(4);
         list.addView(r, lp);
@@ -836,6 +979,27 @@ public class BrowseActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        int code = e.getKeyCode();
+        if (e.getAction() == KeyEvent.ACTION_DOWN
+                && (code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_DPAD_UP)) {
+            View f = getCurrentFocus();
+            if (f == search) hideKeyboard();
+            if (f != null) {
+                View next = android.view.FocusFinder.getInstance().findNextFocus(
+                        (ViewGroup) getWindow().getDecorView(), f,
+                        code == KeyEvent.KEYCODE_DPAD_DOWN ? View.FOCUS_DOWN : View.FOCUS_UP);
+                if (next == null) { // wrap around: bottom -> search box, top -> last row
+                    if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                        search.requestFocus();
+                        if (list.getParent() instanceof ScrollView) ((ScrollView) list.getParent()).smoothScrollTo(0, 0);
+                    } else {
+                        View last = lastFocusable();
+                        if (last != null) last.requestFocus();
+                    }
+                    return true;
+                }
+            }
+        }
         // Chips turn dark text when focused (white background)
         boolean r = super.dispatchKeyEvent(e);
         View f = getCurrentFocus();

@@ -179,7 +179,9 @@ const ICON = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
   dots: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
-  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  queue: '<path d="M4 6h12M4 12h12M4 18h7M17 15v6M14 18h6"/>',
+  next: '<path d="M6 5l9 7-9 7z"/><path d="M18 5v14"/>'
 };
 const svg = name => '<svg viewBox="0 0 24 24">' + ICON[name] + '</svg>';
 
@@ -245,6 +247,7 @@ function renderMap() {
       else { const l = el('div', 'letter'); letterStyle(l, host(p.url)); b.append(l, el('div', 'bg')); }
       b.append(el('span', 'num', String(i + 1)));
       if (i === grid.audio) { const s = el('span', 'snd'); s.innerHTML = svg('sound'); b.append(s); }
+      if (p.queue) { const qn = el('span', 'num', '+' + p.queue + ' next'); qn.style.left = 'auto'; qn.style.right = i === grid.audio ? '40px' : '8px'; b.append(qn); }
       b.append(el('div', 't', p.url ? cleanTitle(p.title, p.url) : 'Loading…'), el('div', 'h', host(p.url)));
       b.onclick = () => { setTarget(i); control('select', i); };
     } else {
@@ -266,6 +269,7 @@ function renderActions() {
   if (grid.fullscreen) btn('grid', 'Grid', () => control('grid', -1).then(refreshState), { disabled: !playing });
   else btn('full', 'Full', () => control('full', target).then(refreshState), { disabled: !has });
   btn('pause', 'Pause', () => control('pause', target), { disabled: !has });
+  if (has && grid.panes[target].queue) btn('next', 'Next', () => control('next', target).then(refreshState));
   btn('reload', 'Reload', () => control('reload', target), { disabled: !has });
   btn('links', 'On page', () => { setFilter('page'); document.querySelector('.searchwrap').scrollIntoView({ behavior: 'smooth' }); }, { disabled: !has });
   btn('type', 'Type', openTypeSheet, { disabled: !playing });
@@ -305,7 +309,7 @@ async function playLayout(p) {
 }
 
 // ---------- search ----------
-const FILTERS = [['all', 'All'], ['favs', '\u2605 Favorites'], ['saved', 'Saved'], ['history', 'History'], ['youtube', 'YouTube'], ['live', 'Live'], ['page', 'On page']];
+const FILTERS = [['all', 'All'], ['favs', '\u2605 Favorites'], ['searches', 'Searches'], ['saved', 'Saved'], ['history', 'History'], ['youtube', 'YouTube'], ['live', 'Live'], ['page', 'On page']];
 function renderFilters() {
   const f = $('#filters'); f.textContent = '';
   FILTERS.forEach(([k, label]) => {
@@ -316,6 +320,11 @@ function renderFilters() {
 }
 function setFilter(k) { filter = k; if (k === 'page') pageLinks = null; renderFilters(); render(); scheduleYt(); }
 
+function searchChip(s) {
+  const b = el('button', 'chip recent'); b.innerHTML = svg('clock'); b.append(el('span', null, s));
+  b.onclick = () => { $('#q').value = s; if (filter === 'searches') { filter = 'all'; renderFilters(); } onQuery(); rememberSearch(); };
+  return b;
+}
 function recent() {
   // Searches from this phone plus ones typed on the TV, newest first, no repeats
   const seen = new Set(), out = [];
@@ -393,7 +402,13 @@ function linkRow(o) {
   const b = sendButton();
   const go = e => { e.stopPropagation(); sendUrl(o.url); };
   b.onclick = go; r.onclick = go;
-  r.append(th, m, b);
+  r.append(th, m);
+  if (playing && o.url) {
+    const qb = el('button', 'more'); qb.innerHTML = svg('queue'); qb.title = 'Add to Up next';
+    qb.onclick = async e => { e.stopPropagation(); if (await control('queue', target, { url: o.url, title: o.title || host(o.url) })) { toast('Up next for pane ' + (target + 1)); setTimeout(refreshState, 600); } };
+    r.append(qb);
+  }
+  r.append(b);
   return r;
 }
 function layoutRow(p, sub, menu) {
@@ -452,6 +467,13 @@ function liveRows(c, list, q) {
   live.forEach(f => c.append(linkRow({ url: f.status.url, title: f.status.title || f.name, img: f.status.thumb, live: f.status.live,
     len: f.status.live ? '' : 'SOON', sub: f.name + (f.status.live ? ' \u00b7 live now' : ' \u00b7 upcoming') })));
   return live.length;
+}
+function linkRowSearch(term) {
+  const r = el('div', 'row');
+  const th = el('div', 'thumb'); th.style.width = '44px'; th.style.height = '44px'; th.style.borderRadius = '50%'; th.innerHTML = svg('clock');
+  const m = el('div', 'meta'); m.append(el('div', 't', term), el('div', 's', 'Search again'));
+  r.onclick = () => { $('#q').value = term; filter = 'all'; renderFilters(); onQuery(); rememberSearch(); };
+  r.append(th, m); return r;
 }
 function channelRow(id, name, avatar, sub, badge) {
   const r = el('div', 'row');
@@ -513,6 +535,17 @@ function render() {
   }
 
   if (filter === 'chan' && chan) { renderChannel(c); return; }
+  if (filter === 'searches') {
+    const all = recent().filter(x => matches(q, x));
+    c.append(section('Search history', all.length ? ['Clear', () => { store.set('qv-recent', []); lib.searches = []; api('/api/searches/clear', {}); render(); }] : null));
+    if (!all.length) c.append(el('div', 'empty-note', 'Searches you make on the phone or TV show up here.'));
+    all.forEach(x => c.append(linkRowSearch(x)));
+    return;
+  }
+  if (q && filter === 'all' && !looksLikeUrl(q)) {
+    const prev = recent().filter(x => x.toLowerCase() !== q.toLowerCase() && x.toLowerCase().includes(q.toLowerCase())).slice(0, 4);
+    if (prev.length) { c.append(section('Previous searches')); const ch = el('div', 'chips'); ch.style.marginTop = '0'; prev.forEach(x => ch.append(searchChip(x))); c.append(ch); }
+  }
   if (filter === 'favs') { renderFavs(c, q); return; }
 
   if (!q && filter === 'all') {

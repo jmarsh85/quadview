@@ -52,6 +52,13 @@
         var r = v.play(); if (r && r.catch) r.catch(function () {});
       }
     });
+    // Finished? Tell the app so it can play the next video in this pane's queue (once per video)
+    var ended = false;
+    if (p) { try { ended = p.getPlayerState() === 0; } catch (e) {} }
+    else { var bv = bigVideo(); ended = !!(bv && bv.ended && isFinite(bv.duration) && bv.duration > 0); }
+    if (ended && !q.endSent) { q.endSent = true; try { if (window.QVT && QVT.ended) QVT.ended(); } catch (e) {} }
+    else if (!ended) q.endSent = false;
+
     var t = q.videoOnly ? fillTarget() : null;
     if (q.filled && (q.filled !== t || !document.documentElement.contains(q.filled))) { unfill(q.filled); q.filled = null; }
     if (t && (q.filled !== t || t.style.position !== 'fixed')) { fill(t); q.filled = t; }

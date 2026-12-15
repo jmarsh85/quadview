@@ -77,6 +77,46 @@ public class QuadActivity extends Activity {
         public void typing(boolean on) {
             if (on) typingIn.add(w); else typingIn.remove(w);
         }
+
+        /** The pane's video finished: play the next one in its queue, if any. */
+        @android.webkit.JavascriptInterface
+        public void ended() {
+            runOnUiThread(() -> playNext(webs.indexOf(w), true));
+        }
+    }
+
+    // ---------- Up next queue (per pane) ----------
+
+    private final List<List<JSONObject>> queues = new ArrayList<>();
+
+    private List<JSONObject> queueOf(int i) {
+        return i >= 0 && i < queues.size() ? queues.get(i) : new ArrayList<>();
+    }
+
+    private void addToQueue(int i, String url, String title) {
+        if (i < 0 || i >= queues.size() || url == null || url.isEmpty()) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("url", url);
+            o.put("title", title == null || title.isEmpty() ? hostOf(url) : title);
+            queues.get(i).add(o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** auto: called when a video ended (quiet if the queue is empty). */
+    private void playNext(int i, boolean auto) {
+        if (i < 0 || i >= webs.size()) return;
+        List<JSONObject> q = queues.get(i);
+        if (q.isEmpty()) {
+            if (!auto) toast("Nothing queued for pane " + (i + 1));
+            return;
+        }
+        JSONObject next = q.remove(0);
+        String url = next.optString("url");
+        load(webs.get(i), url);
+        if (i < startUrls.size()) startUrls.set(i, url);
+        toast("Pane " + (i + 1) + ": " + next.optString("title") + (q.isEmpty() ? "" : "  (" + q.size() + " more queued)"));
     }
 
     private boolean typingActive() {
@@ -498,6 +538,7 @@ public class QuadActivity extends Activity {
         labels.add(label);
         fills.add(videoOnly);
         zooms.add(1f);
+        queues.add(new ArrayList<>());
         grid.addView(f, new FrameLayout.LayoutParams(0, 0));
         frames.add(f);
         webs.add(w);
@@ -528,6 +569,7 @@ public class QuadActivity extends Activity {
         FrameLayout f = frames.remove(idx);
         fills.remove(idx);
         zooms.remove(idx);
+        queues.remove(idx);
         WebView w = webs.remove(idx);
         labels.remove(idx);
         if (idx < startUrls.size()) startUrls.remove(idx);
@@ -761,7 +803,16 @@ public class QuadActivity extends Activity {
         final String action = j.optString("action");
         final int pane = j.optInt("pane", -1);
         final String url = j.has("text") ? j.optString("text", "") : j.optString("url", "").trim();
-        a.runOnUiThread(() -> a.handleRemote(action, pane, url));
+        final String title = j.optString("title", "");
+        a.runOnUiThread(() -> {
+            if (action.equals("queue")) {
+                int t = pane >= 0 && pane < a.webs.size() ? pane : a.selected;
+                a.addToQueue(t, url, title);
+                a.toast("Up next for pane " + (t + 1) + ": " + (title.isEmpty() ? hostOf(url) : title));
+                return;
+            }
+            a.handleRemote(action, pane, url);
+        });
         return true;
     }
 
@@ -796,6 +847,9 @@ public class QuadActivity extends Activity {
                     JSONObject p = new JSONObject();
                     p.put("url", u[i] == null ? "" : u[i]);
                     p.put("title", i < t.length && t[i] != null ? t[i] : "");
+                    List<JSONObject> qq = a.queueOf(i);
+                    p.put("queue", qq.size());
+                    if (!qq.isEmpty()) p.put("next", qq.get(0).optString("title"));
                     panes.put(p);
                 }
                 s.put("selected", a.selected);
@@ -879,6 +933,7 @@ public class QuadActivity extends Activity {
 
         android.widget.ScrollView sc = new android.widget.ScrollView(this);
         LinearLayout items = new LinearLayout(this);
+        menuItems = items;
         items.setOrientation(LinearLayout.VERTICAL);
         sc.addView(items);
         menuPanel.addView(sc, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -888,6 +943,13 @@ public class QuadActivity extends Activity {
         if (n > 1) menuItem(items, "Sound from this pane", null, () -> { setAudio(selected); closeMenu(); showLabel(selected); });
         if (n > 1) menuItem(items, fullscreen ? "Back to grid" : "Full screen", null, () -> { closeMenu(); toggleFullscreen(); });
         menuItem(items, "Pause / play", null, () -> { inject(webs.get(selected), "window.__qv.toggle();"); closeMenu(); });
+        final List<JSONObject> q = queueOf(selected);
+        menuItem(items, "Add to Up next\u2026", q.isEmpty() ? "Queue videos to play when this one ends"
+                : q.size() + " queued \u00B7 next: " + q.get(0).optString("title"), () -> openBrowse(selected, true));
+        if (!q.isEmpty()) {
+            menuItem(items, "Play next now", q.get(0).optString("title"), () -> { closeMenu(); playNext(selected, false); });
+            menuItem(items, "Clear Up next (" + q.size() + ")", null, () -> { q.clear(); closeMenu(); toast("Queue cleared"); });
+        }
         boolean filled = selected < fills.size() && fills.get(selected);
         menuItem(items, filled ? "Show the whole page" : "Fill pane with the video",
                 filled ? null : "For players whose full-screen button doesn't work", () -> { closeMenu(); toggleFill(selected); });
@@ -959,6 +1021,8 @@ public class QuadActivity extends Activity {
         return row;
     }
 
+    private LinearLayout menuItems;
+
     private void closeMenu() {
         if (menuPanel == null) return;
         root.removeView(menuPanel);
@@ -988,18 +1052,48 @@ public class QuadActivity extends Activity {
                     }
                     updateBorders();
                     updateMenuHeader();
+                    // rebuild so pane-specific items (zoom, queue) match the new pane
+                    final int keep = menuFocusIndex();
+                    openMenu();
+                    focusMenuIndex(keep);
                 }
                 return true;
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                // wrap around: past the bottom goes to the top and vice versa
+                if (down && menuItems != null && menuItems.getChildCount() > 0) {
+                    int idx = menuFocusIndex(), n = menuItems.getChildCount();
+                    if (code == KeyEvent.KEYCODE_DPAD_DOWN && idx == n - 1) { focusMenuIndex(0); return true; }
+                    if (code == KeyEvent.KEYCODE_DPAD_UP && idx == 0) { focusMenuIndex(n - 1); return true; }
+                }
+                break;
         }
         return super.dispatchKeyEvent(e);
     }
 
+    private int menuFocusIndex() {
+        if (menuItems == null) return 0;
+        View f = getCurrentFocus();
+        for (int i = 0; i < menuItems.getChildCount(); i++) if (menuItems.getChildAt(i) == f) return i;
+        return 0;
+    }
+
+    private void focusMenuIndex(int i) {
+        if (menuItems == null || menuItems.getChildCount() == 0) return;
+        menuItems.getChildAt(Math.max(0, Math.min(i, menuItems.getChildCount() - 1))).requestFocus();
+    }
+
     private void openBrowse(int pane) {
+        openBrowse(pane, false);
+    }
+
+    private void openBrowse(int pane, boolean queue) {
         closeMenu();
         browsing = true;
         Intent i = new Intent(this, BrowseActivity.class);
         i.putExtra("pane", pane);
         i.putExtra("paneCount", webs.size());
+        i.putExtra("queue", queue);
         startActivityForResult(i, REQ_BROWSE);
     }
 
@@ -1009,6 +1103,14 @@ public class QuadActivity extends Activity {
         if (requestCode != REQ_BROWSE) return;
         browsing = false;
         if (resultCode == RESULT_OK && data != null) {
+            String[] qUrls = data.getStringArrayExtra("queueUrls");
+            if (qUrls != null) {
+                String[] qTitles = data.getStringArrayExtra("queueTitles");
+                int qp = data.getIntExtra("pane", selected);
+                for (int k = 0; k < qUrls.length; k++) addToQueue(qp, qUrls[k], qTitles != null && k < qTitles.length ? qTitles[k] : null);
+                toast(qUrls.length + " added to Up next for pane " + (qp + 1));
+                return;
+            }
             String url = data.getStringExtra("url");
             int pane = data.getIntExtra("pane", selected);
             if (url != null && !url.isEmpty()) {
@@ -1032,6 +1134,7 @@ public class QuadActivity extends Activity {
 
     private void saveDialog() {
         final android.widget.EditText name = new android.widget.EditText(this);
+        if (BrowseActivity.hasHardwareKeyboard(this)) name.setShowSoftInputOnFocus(false);
         name.setSingleLine(true);
         name.setHint("Name, e.g. PBA Sunday");
         new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -1361,7 +1464,7 @@ public class QuadActivity extends Activity {
         w.postDelayed(() -> {
             android.view.inputmethod.InputMethodManager imm =
                     (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            if (imm != null) imm.showSoftInput(w, 0);
+            if (imm != null && !BrowseActivity.hasHardwareKeyboard(this)) imm.showSoftInput(w, 0);
         }, 150);
     }
 
@@ -1486,6 +1589,12 @@ public class QuadActivity extends Activity {
                 }
                 break;
             }
+            case "next":
+                playNext(target, false);
+                break;
+            case "clearqueue":
+                queueOf(target).clear();
+                break;
             case "fill":
                 toggleFill(target);
                 break;

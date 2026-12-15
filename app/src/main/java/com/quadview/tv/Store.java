@@ -152,7 +152,11 @@ final class Store {
 
     // ---------- searches and sources ----------
 
-    private static final int MAX_SEARCHES = 15;
+    private static final int MAX_SEARCHES = 30;
+
+    static void clearSearches(Context c) {
+        prefs(c).edit().putString("searches", "[]").apply();
+    }
 
     static JSONArray searches(Context c) {
         try {

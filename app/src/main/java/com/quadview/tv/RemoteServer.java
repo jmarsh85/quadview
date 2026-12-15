@@ -203,6 +203,9 @@ final class RemoteServer {
                     Store.removeFavorite(app, j.optString("id"));
                     QuadViewApp.presetsChanged();
                     break;
+                case "/api/searches/clear":
+                    Store.clearSearches(app);
+                    break;
                 case "/api/history/clear":
                     Store.clearHistory(app);
                     QuadViewApp.presetsChanged();
