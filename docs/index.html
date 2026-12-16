@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="QuadView">
+<title>QuadView launcher</title>
+<style>
+  :root { --bg:#0b0d10; --s1:#14171c; --s2:#1c2027; --s3:#252a33; --line:rgba(255,255,255,.07);
+          --text:#eef1f5; --muted:#8b93a0; --dim:#5d6470; --accent:#4c9dff; --bad:#ff6b6f; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0 auto; max-width:640px; background:var(--bg); color:var(--text);
+         font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         padding:calc(env(safe-area-inset-top) + 18px) 18px calc(env(safe-area-inset-bottom) + 40px); }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:650; font-size:21px; margin-bottom:4px; }
+  .mark { display:grid; grid-template-columns:1fr 1fr; gap:2px; width:22px; height:22px; }
+  .mark i { border-radius:2px; background:var(--accent); } .mark i:nth-child(2){opacity:.7} .mark i:nth-child(3){opacity:.5} .mark i:nth-child(4){opacity:.3}
+  .sub { color:var(--muted); font-size:14px; margin-bottom:18px; }
+  h2 { font-size:13px; font-weight:600; color:var(--muted); margin:26px 2px 8px; text-transform:uppercase; letter-spacing:.05em; }
+  .card { background:var(--s1); border:1px solid var(--line); border-radius:14px; padding:14px; }
+  .tv { display:flex; align-items:center; gap:12px; padding:10px 4px; border-top:1px solid var(--line); }
+  .tv:first-child { border-top:0; }
+  .tv .meta { flex:1; min-width:0; }
+  .tv .n { font-weight:600; }
+  .tv .a { color:var(--muted); font-size:13px; font-family:ui-monospace, Menlo, monospace; }
+  button, .btn { font:inherit; border:0; border-radius:10px; height:40px; padding:0 14px; font-weight:600; font-size:14px;
+                 background:var(--s3); color:var(--text); cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; }
+  .primary { background:var(--accent); color:#fff; }
+  .ghost { background:transparent; color:var(--dim); padding:0 8px; }
+  input { font:inherit; font-size:16px; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:10px;
+          height:42px; padding:0 12px; width:100%; }
+  .row { display:flex; gap:8px; margin-top:8px; }
+  .row input:first-child { flex:0 0 38%; }
+  .note { color:var(--dim); font-size:13px; margin-top:10px; }
+  .empty { color:var(--dim); font-size:14px; padding:6px 2px; }
+  ol { padding-left:20px; margin:6px 0; } li { margin:6px 0; }
+  code { font-family:ui-monospace, Menlo, monospace; font-size:13px; background:var(--s2); padding:2px 6px; border-radius:6px; word-break:break-all; }
+  .big { font-size:20px; letter-spacing:.04em; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+  <div class="brand"><span class="mark"><i></i><i></i><i></i><i></i></span>QuadView</div>
+  <div class="sub">Launcher for the phone remote. It remembers your TVs, so a changed address is a quick fix here.</div>
+
+  <h2>Your TVs</h2>
+  <div class="card" id="tvs"></div>
+
+  <h2>Add or update a TV</h2>
+  <div class="card">
+    <div class="row"><input id="name" placeholder="Name, e.g. Shield"><input id="addr" placeholder="192.168.1.50" inputmode="url" autocapitalize="off"></div>
+    <div class="row"><button class="primary" id="save">Save</button></div>
+    <div class="note">The address is shown at the top of QuadView's home screen on the TV. Port 8765 is added for you.
+      This page can't check whether a TV is reachable (browsers block that from a secure page), so if the remote doesn't load:
+      the TV is off or asleep, QuadView isn't installed, or its address changed. Update it here.</div>
+  </div>
+
+  <h2>Install QuadView on a TV</h2>
+  <div class="card">
+    <ol>
+      <li><b>NVIDIA Shield / Google TV:</b> install <b>Downloader</b> from Google Play, then allow it to install apps
+        (Settings &rarr; Device Preferences &rarr; Security &amp; restrictions &rarr; Unknown sources).</li>
+      <li><b>Fire TV / Fire TV Cube:</b> install <b>Downloader</b> from the Amazon Appstore. Reveal Developer options
+        (Settings &rarr; My Fire TV &rarr; About &rarr; press OK on the device name 7 times), then
+        Developer options &rarr; Install unknown apps &rarr; Downloader: On.</li>
+      <li>In Downloader, enter <span id="codeLine">the short code, or this link:</span><br>
+        <code id="apk">github.com/jmarsh85/quadview/releases/latest/download/QuadView.apk</code></li>
+      <li>After that, updates install from inside QuadView (Tools &rarr; Check for update).</li>
+    </ol>
+    <div class="note">To get a short number code for Downloader: open <a href="https://aftv.news" target="_blank" rel="noopener">aftv.news</a>,
+      paste the link above and copy the number it gives you. Codes are public and permanent, and keep working for every new build because the link always points to the newest one.</div>
+    <div class="row"><input id="code" placeholder="Save your code here, e.g. 1234567" inputmode="numeric"><button id="saveCode">Save</button></div>
+  </div>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const get = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+const set = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+
+function norm(a) {
+  a = (a || '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (a && !/:\d+$/.test(a)) a += ':8765';
+  return a;
+}
+function tvs() { return get('qv-tvs', []); }
+function saveTv(name, addr) {
+  addr = norm(addr); if (!addr) return;
+  const list = tvs().filter(t => t.name.toLowerCase() !== (name || '').toLowerCase() && t.addr !== addr);
+  list.unshift({ name: name || 'TV', addr, at: Date.now() });
+  set('qv-tvs', list.slice(0, 6));
+}
+function render() {
+  const box = $('#tvs'); box.textContent = '';
+  const list = tvs();
+  if (!list.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = 'No TVs yet. Add one below, or open "Save this TV" from the remote\u2019s settings.'; box.append(e); return; }
+  list.forEach((t, i) => {
+    const r = document.createElement('div'); r.className = 'tv';
+    const m = document.createElement('div'); m.className = 'meta';
+    const n = document.createElement('div'); n.className = 'n'; n.textContent = t.name;
+    const a = document.createElement('div'); a.className = 'a'; a.textContent = t.addr;
+    m.append(n, a);
+    const open = document.createElement('a'); open.className = 'btn primary'; open.textContent = 'Open remote'; open.href = 'http://' + t.addr + '/';
+    open.onclick = () => { t.at = Date.now(); const l = tvs(); l.splice(i, 1); l.unshift(t); set('qv-tvs', l); };
+    const edit = document.createElement('button'); edit.textContent = 'Edit';
+    edit.onclick = () => { $('#name').value = t.name; $('#addr').value = t.addr.replace(/:8765$/, ''); $('#addr').focus(); };
+    const del = document.createElement('button'); del.className = 'ghost'; del.textContent = '\u2715'; del.title = 'Remove';
+    del.onclick = () => { const l = tvs(); l.splice(i, 1); set('qv-tvs', l); render(); };
+    r.append(m, open, edit, del);
+    box.append(r);
+  });
+}
+$('#save').onclick = () => { saveTv($('#name').value.trim(), $('#addr').value); $('#name').value = ''; $('#addr').value = ''; render(); };
+$('#saveCode').onclick = () => { set('qv-code', $('#code').value.trim()); showCode(); };
+function showCode() {
+  const c = get('qv-code', '');
+  $('#code').value = c;
+  $('#codeLine').innerHTML = c ? 'your code <b class="big">' + c.replace(/\D/g, '') + '</b>, or this link:' : 'the short code, or this link:';
+}
+
+// Opened from the remote's "Save this TV" link: ?tv=192.168.1.50:8765
+const p = new URLSearchParams(location.search);
+if (p.get('tv')) {
+  const addr = norm(p.get('tv'));
+  const existing = tvs().find(t => t.addr === addr);
+  saveTv(existing ? existing.name : (p.get('name') || 'TV'), addr);
+  history.replaceState(null, '', location.pathname);
+}
+render(); showCode();
+</script>
+</body>
+</html>

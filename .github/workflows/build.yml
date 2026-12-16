@@ -6,6 +6,7 @@ on:
     paths-ignore:
       - 'presets.json'
       - 'README.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:

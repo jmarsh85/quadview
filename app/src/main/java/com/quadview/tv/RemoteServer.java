@@ -122,6 +122,7 @@ final class RemoteServer {
             state.put("online", Store.onlineConfig(app).optJSONArray("presets"));
             state.put("local", Store.localPresets(app));
             state.put("tvOpen", QuadViewApp.visible > 0);
+            state.put("canOpen", QuadViewApp.canOpenFromBackground(app));
             state.put("playing", QuadActivity.current != null);
             JSONObject grid = QuadActivity.stateJson();
             state.put("panes", grid.optJSONArray("panes"));
@@ -185,7 +186,10 @@ final class RemoteServer {
                     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                     boolean open = QuadViewApp.visible > 0;
                     app.startActivity(i);
-                    if (!open) res.put("warning", "QuadView isn't on screen. Open it on the TV, then press Launch again.");
+                    if (!open && !QuadViewApp.canOpenFromBackground(app)) {
+                        res.put("warning", "QuadView isn't on screen, and the TV doesn't allow it to open itself. "
+                                + "Open it on the TV, or allow \"Display over other apps\" for QuadView (see Tools on the TV).");
+                    }
                     break;
                 }
                 case "/api/save":
@@ -234,11 +238,17 @@ final class RemoteServer {
                         p.put("panes", new org.json.JSONArray().put(url));
                         Intent i = Store.intentFor(app, Store.onlineConfig(app), p);
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                        if (QuadViewApp.visible == 0) res.put("warning", "Open QuadView on the TV first.");
+                        if (QuadViewApp.visible == 0 && !QuadViewApp.canOpenFromBackground(app)) res.put("warning", "Open QuadView on the TV first.");
                         app.startActivity(i);
                     }
                     break;
                 }
+                case "/api/open":
+                    QuadViewApp.openHome(app);
+                    if (QuadViewApp.visible == 0 && !QuadViewApp.canOpenFromBackground(app)) {
+                        res.put("warning", "The TV may block this. Allow \"Display over other apps\" for QuadView (TV home \u2192 Tools).");
+                    }
+                    break;
                 case "/api/control":
                     if (!QuadActivity.remote(j)) res.put("warning", "Nothing is playing on the TV.");
                     break;

@@ -369,6 +369,17 @@ public class PickerActivity extends Activity {
                 pollUpdateStatus(0);
             }));
         }
+        if (!QuadViewApp.canOpenFromBackground(this)) {
+            tools.addView(toolCard("\u2197", "Let the phone open QuadView", "Allow \"Display over other apps\"", "tool:overlay", v -> {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            android.net.Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    status.setText("This TV has no setting for it. From a computer: adb shell appops set "
+                            + getPackageName() + " SYSTEM_ALERT_WINDOW allow");
+                }
+            }));
+        }
         tools.addView(toolCard("↻", "Reload presets", "From GitHub", "tool:reload", v -> {
             status.setText("Updating presets…");
             fetchRemote();

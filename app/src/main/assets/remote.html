@@ -125,6 +125,11 @@
   .menu button { display:flex; width:100%; align-items:center; gap:12px; padding:13px 4px; font-size:15px; border-bottom:1px solid var(--line); }
   .menu button:last-child { border-bottom:0; }
 
+  .banner { display:none; align-items:center; gap:10px; background:#2a2312; border:1px solid #5a4a1c; color:#f3dfa6; border-radius:12px; padding:10px 12px; margin:0 0 12px; font-size:13.5px; }
+  .banner.show { display:flex; }
+  .banner.bad { background:#2c1618; border-color:#5c2a2e; color:#f3b6ba; }
+  .banner .txt { flex:1; }
+  .banner button { flex:0 0 auto; height:32px; padding:0 12px; border-radius:8px; background:rgba(255,255,255,.12); font-weight:600; font-size:13px; }
   #toast { position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom) + 20px); transform:translate(-50%, 20px); background:var(--s3); color:var(--text);
            padding:11px 16px; border-radius:12px; font-size:14px; opacity:0; transition:.2s; pointer-events:none; max-width:calc(100% - 32px); box-shadow:0 8px 30px rgba(0,0,0,.4); z-index:20; }
   #toast.show { opacity:1; transform:translate(-50%, 0); }
@@ -139,6 +144,7 @@
   <button class="iconbtn" id="moreBtn" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
 </div>
 
+<div class="banner" id="banner"><div class="txt" id="bannerTxt"></div><div id="bannerBtns" style="display:flex;gap:6px"></div></div>
 <div class="map" id="map"></div>
 <div class="actions" id="actions"></div>
 
@@ -714,6 +720,9 @@ function openMore() {
     const ub = el('button', 'btn small', 'Check for update'); ub.style.marginTop = '10px';
     ub.onclick = async () => { if (await api('/api/update', {})) { toast('Checking for an update…'); setTimeout(refreshState, 3000); setTimeout(refreshState, 9000); } };
     g2.append(info, ub);
+    const g0 = el('div', 'group'); g0.append(el('div', 'lbl', 'Connection'));
+    const ab = el('button', 'btn small', 'TV address: ' + location.host); ab.onclick = openAddress; g0.append(ab);
+    b.append(g0);
     const g3 = el('div', 'group'); g3.append(el('div', 'lbl', 'History'));
     const cb = el('button', 'btn small danger', 'Clear history and recent layouts'); cb.onclick = clearHistory; g3.append(cb);
     b.append(g1, g2, g3);
@@ -722,6 +731,40 @@ function openMore() {
 async function clearHistory() {
   if (!confirm('Clear played history and recent layouts on the TV?')) return;
   if (await api('/api/history/clear', {})) { toast('History cleared'); refreshAll(); }
+}
+
+// ---------- connection banner and TV address ----------
+const LAUNCHER = 'https://jmarsh85.github.io/quadview/';
+function banner(kind, text, buttons) {
+  const b = $('#banner');
+  if (!kind) { b.className = 'banner'; return; }
+  b.className = 'banner show' + (kind === 'bad' ? ' bad' : '');
+  $('#bannerTxt').textContent = text;
+  const bb = $('#bannerBtns'); bb.textContent = '';
+  (buttons || []).forEach(([label, fn]) => { const x = el('button', null, label); x.onclick = fn; bb.append(x); });
+}
+async function openOnTv() {
+  const j = await api('/api/open', {});
+  if (j && !j.warning) toast('Opening QuadView on the TV');
+  setTimeout(refreshState, 1500);
+}
+function openAddress() {
+  openSheet(b => {
+    b.append(el('h2', null, 'TV address'));
+    b.append(el('div', 'empty-note', 'The address QuadView shows at the top of its home screen on the TV. If the TV gets a new address, enter it here.'));
+    const f = el('div', 'field'); const i = el('input'); i.value = location.host; i.placeholder = '192.168.1.50:8765'; i.inputMode = 'url';
+    const go = el('button', 'btn primary small', 'Go'); f.append(i, go); b.append(f);
+    const goTo = () => {
+      let v = i.value.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+      if (!v) return;
+      if (!/:\d+$/.test(v)) v += ':8765';
+      location.href = 'http://' + v + '/';
+    };
+    go.onclick = goTo; i.onkeydown = e => { if (e.key === 'Enter') goTo(); };
+    const l = el('a', null, 'Save this TV in the QuadView launcher (a link that always finds it)');
+    l.href = LAUNCHER + '?tv=' + encodeURIComponent(location.host); l.style.cssText = 'display:block;margin-top:14px;color:var(--accent);font-size:14px';
+    b.append(l);
+  });
 }
 
 // ---------- refresh ----------
@@ -736,9 +779,14 @@ async function refreshState() {
     const ui = document.getElementById('updInfo'); if (ui) ui.textContent = 'Build ' + lastBuild + (lastUpdate ? ' · ' + lastUpdate : '');
     $('#dot').className = 'dot' + (tvOpen ? ' on' : '');
     const n = (grid.panes || []).length;
-    $('#status').textContent = playing ? n + (n === 1 ? ' stream' : ' streams') : tvOpen ? 'Ready' : 'Open on TV';
+    $('#status').textContent = playing ? n + (n === 1 ? ' stream' : ' streams') : tvOpen ? 'Ready' : 'Not on screen';
+    if (!tvOpen) banner('warn', 'QuadView is running but not on the TV screen.' + (s.canOpen ? '' : ' The TV may block opening it from here; if nothing happens, open it with the TV remote.'),
+      [['Open on TV', openOnTv]]);
+    else banner(null);
   } catch (e) {
     $('#dot').className = 'dot'; $('#status').textContent = 'Offline';
+    banner('bad', 'Can\u2019t reach QuadView at ' + location.host + '. The TV may be off or asleep, or its address changed.',
+      [['Retry', refreshState], ['Change address', openAddress]]);
   }
   renderMap(); renderSeg();
 }
