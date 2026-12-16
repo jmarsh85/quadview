@@ -24,7 +24,8 @@
   .tv:first-child { border-top:0; }
   .tv .meta { flex:1; min-width:0; }
   .tv .n { font-weight:600; }
-  .tv .a { color:var(--muted); font-size:13px; font-family:ui-monospace, Menlo, monospace; }
+  .tv .a { color:var(--muted); font-size:13px; font-family:ui-monospace, Menlo, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tv .btn, .tv button { flex:0 0 auto; }
   button, .btn { font:inherit; border:0; border-radius:10px; height:40px; padding:0 14px; font-weight:600; font-size:14px;
                  background:var(--s3); color:var(--text); cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; }
   .primary { background:var(--accent); color:#fff; }
@@ -70,7 +71,7 @@
       <li>After that, updates install from inside QuadView (Tools &rarr; Check for update).</li>
     </ol>
     <div class="note">To get a short number code for Downloader: open <a href="https://aftv.news" target="_blank" rel="noopener">aftv.news</a>,
-      paste the link above and copy the number it gives you. Codes are public and permanent, and keep working for every new build because the link always points to the newest one.</div>
+      paste the link above and copy the number it gives you. Codes are public (anyone with the number can see the link), and keep working for every new build because the link always points to the newest one.</div>
     <div class="row"><input id="code" placeholder="Save your code here, e.g. 1234567" inputmode="numeric"><button id="saveCode">Save</button></div>
   </div>
 
