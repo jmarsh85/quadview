@@ -316,6 +316,7 @@ public class QuadActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        QuadViewApp.noteKey(e);
         wake();
         if (e.getKeyCode() == KeyEvent.KEYCODE_ESCAPE) e = asBack(e); // keyboard Esc works as Back
         if (customView != null) return customKey(e);
@@ -426,6 +427,9 @@ public class QuadActivity extends Activity {
                 if (up) zoom(selected, 0);
                 return true;
 
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                if (up) setNavMode(true);
+                return true;
             case KeyEvent.KEYCODE_MEDIA_REWIND:
             case KeyEvent.KEYCODE_R:
                 if (up) webs.get(selected).reload();
@@ -926,6 +930,7 @@ public class QuadActivity extends Activity {
         sub.setTextSize(13);
         sub.setPadding(0, dp(2), 0, dp(14));
         sub.setText((n > 1 ? "\u25C0 \u25B6 switch pane \u00B7 Back to close" : "Back to close")
+                + "\nRemote: \u2630 menu \u00B7 \u23E9 navigate the page \u00B7 \u23EA reload \u00B7 \u23EF pause"
                 + "\nKeys: 1\u20134 pane \u00B7 F full \u00B7 S sound \u00B7 Space pause \u00B7 N navigate"
                 + " \u00B7 B change \u00B7 A add \u00B7 V fill \u00B7 +/\u2212 zoom \u00B7 M menu \u00B7 Esc back");
         menuPanel.addView(sub);
@@ -1134,7 +1139,7 @@ public class QuadActivity extends Activity {
 
     private void saveDialog() {
         final android.widget.EditText name = new android.widget.EditText(this);
-        if (BrowseActivity.hasHardwareKeyboard(this)) name.setShowSoftInputOnFocus(false);
+        name.setShowSoftInputOnFocus(!QuadViewApp.lastKeyboard);
         name.setSingleLine(true);
         name.setHint("Name, e.g. PBA Sunday");
         new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -1451,6 +1456,9 @@ public class QuadActivity extends Activity {
             case KeyEvent.KEYCODE_MEDIA_PAUSE:
                 if (up) inject(webs.get(selected), "window.__qv.toggle();");
                 return true;
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                if (up) setNavMode(false);
+                return true;
         }
         return super.dispatchKeyEvent(e);
     }
@@ -1464,7 +1472,7 @@ public class QuadActivity extends Activity {
         w.postDelayed(() -> {
             android.view.inputmethod.InputMethodManager imm =
                     (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            if (imm != null && !BrowseActivity.hasHardwareKeyboard(this)) imm.showSoftInput(w, 0);
+            if (imm != null && !QuadViewApp.lastKeyboard) imm.showSoftInput(w, 0); // remote: on-screen keyboard
         }, 150);
     }
 

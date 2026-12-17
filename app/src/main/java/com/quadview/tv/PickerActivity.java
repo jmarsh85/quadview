@@ -135,6 +135,12 @@ public class PickerActivity extends Activity {
     }
 
     @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        QuadViewApp.noteKey(e); // remember remote vs keyboard for text boxes
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         QuadViewApp.visible--;

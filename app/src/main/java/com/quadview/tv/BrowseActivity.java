@@ -143,14 +143,14 @@ public class BrowseActivity extends Activity {
                 ui.postDelayed(rerender, 250);
             }
         });
-        if (hasHardwareKeyboard(this)) search.setShowSoftInputOnFocus(false);
+        search.setShowSoftInputOnFocus(!QuadViewApp.lastKeyboard);
         search.setOnKeyListener((v, code, ev) -> {
             if (ev.getAction() == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_DPAD_DOWN) hideKeyboard();
             return false;
         });
         search.setOnEditorActionListener((v, action, e) -> {
             boolean enter = e != null && e.getKeyCode() == KeyEvent.KEYCODE_ENTER && e.getAction() == KeyEvent.ACTION_DOWN;
-            if (action == EditorInfo.IME_ACTION_SEARCH || action == EditorInfo.IME_ACTION_DONE || enter) {
+            if (action != EditorInfo.IME_ACTION_NONE || enter) {
                 submit();
                 return true;
             }
@@ -979,7 +979,17 @@ public class BrowseActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        QuadViewApp.noteKey(e);
         int code = e.getKeyCode();
+        // Remote: Select on the search box opens the on-screen keyboard. Keyboard: just type.
+        search.setShowSoftInputOnFocus(!QuadViewApp.lastKeyboard);
+        if (getCurrentFocus() == search && !QuadViewApp.lastKeyboard && e.getAction() == KeyEvent.ACTION_UP
+                && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER)) {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            return true;
+        }
         if (e.getAction() == KeyEvent.ACTION_DOWN
                 && (code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_DPAD_UP)) {
             View f = getCurrentFocus();
