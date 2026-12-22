@@ -110,7 +110,7 @@ public class PickerActivity extends Activity {
         QuadViewApp.visible++;
         String ip = Store.localIp();
         remoteChip.setText(ip == null ? "Phone remote: no network"
-                : "Phone remote  ·  " + ip + ":" + RemoteServer.PORT);
+                : "Phone remote  \u00B7  " + Store.tvName(this) + ".local:" + RemoteServer.PORT + "   (" + ip + ")");
         rebuild(); // pick up history from the grid you just left
         checkLiveFavorites();
     }
@@ -386,6 +386,23 @@ public class PickerActivity extends Activity {
                 }
             }));
         }
+        tools.addView(toolCard("\u270E", "Remote name", Store.tvName(this) + ".local", "tool:name", v -> {
+            final android.widget.EditText in = new android.widget.EditText(this);
+            in.setSingleLine(true);
+            in.setText(Store.tvName(this).replaceFirst("^quadview-", ""));
+            in.setShowSoftInputOnFocus(!QuadViewApp.lastKeyboard);
+            new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("Name for this TV")
+                    .setMessage("The phone remote opens at quadview-NAME.local:8765, which keeps working when the IP changes.")
+                    .setView(in)
+                    .setPositiveButton("Save", (d, w) -> {
+                        Store.setTvName(this, in.getText().toString());
+                        MdnsResponder.announce(this);
+                        recreate();
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        }));
         tools.addView(toolCard("↻", "Reload presets", "From GitHub", "tool:reload", v -> {
             status.setText("Updating presets…");
             fetchRemote();

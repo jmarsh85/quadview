@@ -16,6 +16,7 @@ import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.Locale;
 
 /** Preset storage shared by the TV screens and the phone remote. */
 final class Store {
@@ -264,6 +265,30 @@ final class Store {
             if (!o.optString("id").equals(id)) out.put(o);
         }
         prefs(c).edit().putString("favorites", out.toString()).apply();
+    }
+
+    // ---------- this TV's permanent name for the phone remote ----------
+
+    /** e.g. "quadview-shield" -> http://quadview-shield.local:8765 (never changes, unlike the IP). */
+    static String tvName(Context c) {
+        String n = prefs(c).getString("tvName", null);
+        if (n != null && !n.isEmpty()) return n;
+        String maker = android.os.Build.MANUFACTURER == null ? "" : android.os.Build.MANUFACTURER;
+        String model = android.os.Build.MODEL == null ? "" : android.os.Build.MODEL;
+        if (maker.equalsIgnoreCase("Amazon")) return "quadview-firetv";
+        if (model.toUpperCase(Locale.US).contains("SHIELD")) return "quadview-shield";
+        return "quadview-tv";
+    }
+
+    /** Saves a new name (letters, digits, dashes) and returns the cleaned value. */
+    static String setTvName(Context c, String raw) {
+        String n = raw == null ? "" : raw.trim().toLowerCase(Locale.US)
+                .replaceAll("\\.local$", "").replaceAll("[^a-z0-9-]+", "-").replaceAll("(^-+|-+$)", "");
+        if (n.isEmpty()) return tvName(c);
+        if (!n.startsWith("quadview")) n = "quadview-" + n;
+        if (n.length() > 40) n = n.substring(0, 40);
+        prefs(c).edit().putString("tvName", n).apply();
+        return n;
     }
 
     // ---------- quick links ----------

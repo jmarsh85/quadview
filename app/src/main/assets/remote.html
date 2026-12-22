@@ -721,7 +721,19 @@ function openMore() {
     ub.onclick = async () => { if (await api('/api/update', {})) { toast('Checking for an update…'); setTimeout(refreshState, 3000); setTimeout(refreshState, 9000); } };
     g2.append(info, ub);
     const g0 = el('div', 'group'); g0.append(el('div', 'lbl', 'Connection'));
-    const ab = el('button', 'btn small', 'TV address: ' + location.host); ab.onclick = openAddress; g0.append(ab);
+    if (tvInfo.name) {
+      const nm = el('div', null, 'This TV: ' + tvInfo.name + ':' + (tvInfo.port || 8765)); nm.style.fontSize = '14px';
+      const ipl = el('div', 'empty-note', 'Current IP ' + (tvInfo.ip || '?') + ' \u00b7 bookmark the name, not the IP: the name keeps working when the IP changes.');
+      ipl.style.padding = '4px 0 8px';
+      g0.append(nm, ipl);
+    }
+    const row0 = el('div'); row0.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
+    const rn = el('button', 'btn small', 'Rename this TV'); rn.onclick = openRename;
+    const ab = el('button', 'btn small', 'Other address'); ab.onclick = openAddress;
+    const lb = el('a', 'btn small', 'All TVs'); lb.href = LAUNCHER; lb.style.cssText = 'display:inline-flex;align-items:center;text-decoration:none;color:var(--text)';
+    row0.append(rn, ab, lb);
+    if (isIpHost && tvInfo.name) { const sw = el('button', 'btn small primary', 'Switch to name address'); sw.onclick = () => { location.href = nameUrl(); }; row0.prepend(sw); }
+    g0.append(row0);
     b.append(g0);
     const g3 = el('div', 'group'); g3.append(el('div', 'lbl', 'History'));
     const cb = el('button', 'btn small danger', 'Clear history and recent layouts'); cb.onclick = clearHistory; g3.append(cb);
@@ -748,11 +760,30 @@ async function openOnTv() {
   if (j && !j.warning) toast('Opening QuadView on the TV');
   setTimeout(refreshState, 1500);
 }
+let tvInfo = {};
+const isIpHost = /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname);
+function nameUrl() { return tvInfo.name ? 'http://' + tvInfo.name + ':' + (tvInfo.port || 8765) + '/' : null; }
+function openRename() {
+  openSheet(b => {
+    b.append(el('h2', null, 'Name for this TV'));
+    b.append(el('div', 'empty-note', 'The remote opens at quadview-NAME.local:8765 on your home Wi-Fi. Use a different name for each TV.'));
+    const f = el('div', 'field'); const i = el('input'); i.value = (tvInfo.name || '').replace(/^quadview-/, '').replace(/\.local$/, ''); i.autocapitalize = 'off';
+    const go = el('button', 'btn primary small', 'Save'); f.append(i, go); b.append(f);
+    go.onclick = async () => {
+      const j = await api('/api/name', { name: i.value });
+      if (j && j.name) {
+        tvInfo.name = j.name; sheet.close();
+        toast('Renamed to ' + j.name);
+        if (!isIpHost) setTimeout(() => { location.href = nameUrl(); }, 1200);
+      }
+    };
+  });
+}
 function openAddress() {
   openSheet(b => {
     b.append(el('h2', null, 'TV address'));
     b.append(el('div', 'empty-note', 'The address QuadView shows at the top of its home screen on the TV. If the TV gets a new address, enter it here.'));
-    const f = el('div', 'field'); const i = el('input'); i.value = location.host; i.placeholder = '192.168.1.50:8765'; i.inputMode = 'url';
+    const f = el('div', 'field'); const i = el('input'); i.value = location.host; i.placeholder = 'quadview-shield.local or 192.168.1.50'; i.inputMode = 'url'; i.autocapitalize = 'off';
     const go = el('button', 'btn primary small', 'Go'); f.append(i, go); b.append(f);
     const goTo = () => {
       let v = i.value.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
@@ -762,7 +793,7 @@ function openAddress() {
     };
     go.onclick = goTo; i.onkeydown = e => { if (e.key === 'Enter') goTo(); };
     const l = el('a', null, 'Save this TV in the QuadView launcher (a link that always finds it)');
-    l.href = LAUNCHER + '?tv=' + encodeURIComponent(location.host); l.style.cssText = 'display:block;margin-top:14px;color:var(--accent);font-size:14px';
+    l.href = LAUNCHER + '?tv=' + encodeURIComponent(tvInfo.name ? tvInfo.name + ':' + (tvInfo.port || 8765) : location.host); l.style.cssText = 'display:block;margin-top:14px;color:var(--accent);font-size:14px';
     b.append(l);
   });
 }
@@ -780,7 +811,11 @@ async function refreshState() {
     $('#dot').className = 'dot' + (tvOpen ? ' on' : '');
     const n = (grid.panes || []).length;
     $('#status').textContent = playing ? n + (n === 1 ? ' stream' : ' streams') : tvOpen ? 'Ready' : 'Not on screen';
-    if (!tvOpen) banner('warn', 'QuadView is running but not on the TV screen.' + (s.canOpen ? '' : ' The TV may block opening it from here; if nothing happens, open it with the TV remote.'),
+    tvInfo = { name: s.name, ip: s.ip, port: s.port };
+    if (tvOpen && isIpHost && s.name && !store.get('qv-nametip', false)) {
+      banner('warn', 'Tip: open the remote at ' + s.name + ':' + s.port + ' and bookmark that. It keeps working when the TV\u2019s IP changes.',
+        [['Switch now', () => { location.href = nameUrl(); }], ['Later', () => { store.set('qv-nametip', true); banner(null); }]]);
+    } else if (!tvOpen) banner('warn', 'QuadView is running but not on the TV screen.' + (s.canOpen ? '' : ' The TV may block opening it from here; if nothing happens, open it with the TV remote.'),
       [['Open on TV', openOnTv]]);
     else banner(null);
   } catch (e) {

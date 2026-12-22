@@ -52,6 +52,7 @@ public class RemoteService extends Service {
         } catch (Exception ignored) {
         }
         RemoteServer.start(this);
+        MdnsResponder.start(this);
     }
 
     @Override

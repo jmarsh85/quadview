@@ -44,16 +44,18 @@
 </head>
 <body>
   <div class="brand"><span class="mark"><i></i><i></i><i></i><i></i></span>QuadView</div>
-  <div class="sub">Launcher for the phone remote. It remembers your TVs, so a changed address is a quick fix here.</div>
+  <div class="sub">Launcher for the phone remote. Each TV has a permanent name (shown at the top of QuadView's home screen),
+    so the remote keeps working when the router gives the TV a new IP. Works offline too.</div>
 
   <h2>Your TVs</h2>
   <div class="card" id="tvs"></div>
 
   <h2>Add or update a TV</h2>
   <div class="card">
-    <div class="row"><input id="name" placeholder="Name, e.g. Shield"><input id="addr" placeholder="192.168.1.50" inputmode="url" autocapitalize="off"></div>
+    <div class="row"><input id="name" placeholder="Name, e.g. Shield"><input id="addr" placeholder="quadview-shield.local" inputmode="url" autocapitalize="off"></div>
     <div class="row"><button class="primary" id="save">Save</button></div>
-    <div class="note">The address is shown at the top of QuadView's home screen on the TV. Port 8765 is added for you.
+    <div class="note">Use the TV's name (e.g. <code>quadview-shield.local</code>) rather than its IP; both are shown at the top of
+      QuadView's home screen on the TV, and you can rename a TV under Tools. Port 8765 is added for you.
       This page can't check whether a TV is reachable (browsers block that from a secure page), so if the remote doesn't load:
       the TV is off or asleep, QuadView isn't installed, or its address changed. Update it here.</div>
   </div>
@@ -96,7 +98,19 @@ function saveTv(name, addr) {
 function render() {
   const box = $('#tvs'); box.textContent = '';
   const list = tvs();
-  if (!list.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = 'No TVs yet. Add one below, or open "Save this TV" from the remote\u2019s settings.'; box.append(e); return; }
+  const suggestions = ['quadview-shield.local:8765', 'quadview-firetv.local:8765'].filter(a => !list.some(t => t.addr === a));
+  if (!list.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = 'No TVs yet. Add the usual names below, or type your own.'; box.append(e); }
+  suggestions.forEach(a => {
+    const r = document.createElement('div'); r.className = 'tv';
+    const m = document.createElement('div'); m.className = 'meta';
+    const n = document.createElement('div'); n.className = 'n'; n.textContent = a.indexOf('firetv') >= 0 ? 'Fire TV (suggested)' : 'Shield (suggested)';
+    const ad = document.createElement('div'); ad.className = 'a'; ad.textContent = a;
+    m.append(n, ad);
+    const add = document.createElement('button'); add.textContent = 'Add';
+    add.onclick = () => { saveTv(a.indexOf('firetv') >= 0 ? 'Fire TV' : 'Shield', a); render(); };
+    r.append(m, add); box.append(r);
+  });
+  if (!list.length) return;
   list.forEach((t, i) => {
     const r = document.createElement('div'); r.className = 'tv';
     const m = document.createElement('div'); m.className = 'meta';
@@ -130,6 +144,7 @@ if (p.get('tv')) {
   history.replaceState(null, '', location.pathname);
 }
 render(); showCode();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
 </script>
 </body>
 </html>

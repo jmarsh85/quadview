@@ -123,6 +123,9 @@ final class RemoteServer {
             state.put("local", Store.localPresets(app));
             state.put("tvOpen", QuadViewApp.visible > 0);
             state.put("canOpen", QuadViewApp.canOpenFromBackground(app));
+            state.put("name", Store.tvName(app) + ".local");
+            state.put("ip", Store.localIp());
+            state.put("port", PORT);
             state.put("playing", QuadActivity.current != null);
             JSONObject grid = QuadActivity.stateJson();
             state.put("panes", grid.optJSONArray("panes"));
@@ -241,6 +244,13 @@ final class RemoteServer {
                         if (QuadViewApp.visible == 0 && !QuadViewApp.canOpenFromBackground(app)) res.put("warning", "Open QuadView on the TV first.");
                         app.startActivity(i);
                     }
+                    break;
+                }
+                case "/api/name": {
+                    String n = Store.setTvName(app, j.optString("name"));
+                    MdnsResponder.announce(app);
+                    res.put("name", n + ".local");
+                    QuadViewApp.presetsChanged();
                     break;
                 }
                 case "/api/open":

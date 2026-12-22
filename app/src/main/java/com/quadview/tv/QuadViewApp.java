@@ -13,6 +13,7 @@ public class QuadViewApp extends Application {
         super.onCreate();
         RemoteServer.start(this);
         RemoteService.start(this); // keeps the remote reachable after QuadView leaves the screen
+        MdnsResponder.start(this); // answers quadview-<tv>.local so the remote's address never changes
     }
 
     /**
