@@ -215,6 +215,15 @@ public class QuadActivity extends Activity {
         w.setFocusable(false);
         w.setFocusableInTouchMode(false);
         w.addJavascriptInterface(new TypingBridge(w), "QVT");
+        // Run page.js in every frame, including embedded players from other sites, so the
+        // app can unmute a player that starts muted (e.g. watchbowling.tv) without a mouse.
+        try {
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(w, pageScript(), java.util.Collections.singleton("*"));
+            }
+        } catch (Exception ignored) {
+            // older WebView: sound control still works for players that aren't embedded
+        }
 
         w.setWebViewClient(new WebViewClient() {
             @Override

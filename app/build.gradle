@@ -42,3 +42,8 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // Lets QuadView's script run inside embedded players from other sites (sound control)
+    implementation 'androidx.webkit:webkit:1.8.0'
+}
