@@ -23,10 +23,20 @@ public class QuadViewApp extends Application {
      */
     static volatile boolean lastKeyboard = false;
 
+    /** Devices that have typed a letter, digit or space: real keyboards. TV remotes never do this,
+     *  even the ones (like Fire TV's) that describe themselves to Android as keyboards. */
+    private static final java.util.Set<Integer> typingDevices =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
     static boolean isRealKeyboard(android.view.KeyEvent e) {
         android.view.InputDevice d = e.getDevice();
-        return d != null && !d.isVirtual()
-                && d.getKeyboardType() == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+        if (d == null || d.isVirtual()) return false;
+        int c = e.getKeyCode();
+        boolean typed = (c >= android.view.KeyEvent.KEYCODE_A && c <= android.view.KeyEvent.KEYCODE_Z)
+                || (c >= android.view.KeyEvent.KEYCODE_0 && c <= android.view.KeyEvent.KEYCODE_9)
+                || c == android.view.KeyEvent.KEYCODE_SPACE;
+        if (typed && d.getKeyboardType() == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC) typingDevices.add(d.getId());
+        return typingDevices.contains(d.getId());
     }
 
     static void noteKey(android.view.KeyEvent e) {

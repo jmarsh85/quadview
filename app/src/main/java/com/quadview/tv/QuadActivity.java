@@ -684,9 +684,7 @@ public class QuadActivity extends Activity {
 
     /** A real typing keyboard (USB/Bluetooth), not the TV remote or a game controller. */
     private static boolean isRealKeyboard(KeyEvent e) {
-        InputDevice d = e.getDevice();
-        return d != null && !d.isVirtual()
-                && d.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+        return QuadViewApp.isRealKeyboard(e); // a remote never counts, even if it claims to be a keyboard
     }
 
     /** A mouse click on a pane picks that pane and lets the mouse and keyboard work the page. */
@@ -1481,7 +1479,9 @@ public class QuadActivity extends Activity {
         w.postDelayed(() -> {
             android.view.inputmethod.InputMethodManager imm =
                     (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            if (imm != null && !QuadViewApp.lastKeyboard) imm.showSoftInput(w, 0); // remote: on-screen keyboard
+            if (imm != null && !QuadViewApp.lastKeyboard && !imm.showSoftInput(w, 0)) {
+                imm.toggleSoftInput(android.view.inputmethod.InputMethodManager.SHOW_FORCED, 0); // remote: on-screen keyboard
+            }
         }, 150);
     }
 

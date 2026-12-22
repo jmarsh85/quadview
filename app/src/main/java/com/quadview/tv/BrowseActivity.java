@@ -199,6 +199,24 @@ public class BrowseActivity extends Activity {
                 && cfg.hardKeyboardHidden != android.content.res.Configuration.HARDKEYBOARDHIDDEN_YES;
     }
 
+    /** Brings up the TV's on-screen keyboard for the search box (remote users). */
+    @SuppressWarnings("deprecation")
+    private void showKeyboard() {
+        search.setShowSoftInputOnFocus(true);
+        search.requestFocus();
+        final android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm == null) return;
+        if (!imm.showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_FORCED)) {
+            // some TVs only accept it a moment later, or via the older "toggle" call
+            search.postDelayed(() -> {
+                if (!imm.showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_FORCED)) {
+                    imm.toggleSoftInput(android.view.inputmethod.InputMethodManager.SHOW_FORCED, 0);
+                }
+            }, 150);
+        }
+    }
+
     private void hideKeyboard() {
         android.view.inputmethod.InputMethodManager imm =
                 (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
@@ -985,9 +1003,7 @@ public class BrowseActivity extends Activity {
         search.setShowSoftInputOnFocus(!QuadViewApp.lastKeyboard);
         if (getCurrentFocus() == search && !QuadViewApp.lastKeyboard && e.getAction() == KeyEvent.ACTION_UP
                 && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER)) {
-            android.view.inputmethod.InputMethodManager imm =
-                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            if (imm != null) imm.showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            showKeyboard();
             return true;
         }
         if (e.getAction() == KeyEvent.ACTION_DOWN
