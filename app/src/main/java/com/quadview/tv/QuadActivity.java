@@ -62,6 +62,8 @@ public class QuadActivity extends Activity {
     // Per-pane settings, kept in the same order as webs
     private final List<Boolean> fills = new ArrayList<>();
     private final List<Float> zooms = new ArrayList<>();
+    /** Panes where the site controls playback itself (QuadView only moves the sound). */
+    private final List<Boolean> handsOff = new ArrayList<>();
     private final java.util.Set<WebView> typingIn =
             java.util.Collections.synchronizedSet(new java.util.HashSet<>());
 
@@ -311,6 +313,7 @@ public class QuadActivity extends Activity {
                 + ";window.__qv.muted=" + muted + ";"
                 + "window.__qv.videoOnly=" + (i < fills.size() ? fills.get(i) : videoOnly) + ";"
                 + "window.__qv.zoom=" + (i < zooms.size() ? zooms.get(i) : 1f) + ";"
+                + "window.__qv.handsOff=" + (i < handsOff.size() && handsOff.get(i)) + ";"
                 + "window.__qv.apply();"
                 + (command == null ? "" : command);
         w.evaluateJavascript(js, null);
@@ -551,6 +554,7 @@ public class QuadActivity extends Activity {
         labels.add(label);
         fills.add(videoOnly);
         zooms.add(1f);
+        handsOff.add(false);
         queues.add(new ArrayList<>());
         grid.addView(f, new FrameLayout.LayoutParams(0, 0));
         frames.add(f);
@@ -582,6 +586,7 @@ public class QuadActivity extends Activity {
         FrameLayout f = frames.remove(idx);
         fills.remove(idx);
         zooms.remove(idx);
+        handsOff.remove(idx);
         queues.remove(idx);
         WebView w = webs.remove(idx);
         labels.remove(idx);
@@ -965,6 +970,14 @@ public class QuadActivity extends Activity {
         boolean filled = selected < fills.size() && fills.get(selected);
         menuItem(items, filled ? "Show the whole page" : "Fill pane with the video",
                 filled ? null : "For players whose full-screen button doesn't work", () -> { closeMenu(); toggleFill(selected); });
+        final boolean off = selected < handsOff.size() && handsOff.get(selected);
+        menuItem(items, off ? "QuadView keeps it playing" : "Let the site control playback",
+                off ? "Turn auto-resume back on" : "If a video keeps pausing and resuming, try this", () -> {
+                    handsOff.set(selected, !off);
+                    inject(webs.get(selected), null);
+                    closeMenu();
+                    toast(!off ? "Pane " + (selected + 1) + ": the site controls playback" : "Pane " + (selected + 1) + ": QuadView keeps it playing");
+                });
         menuItem(items, "Zoom in", null, () -> zoom(selected, 1));
         menuItem(items, "Zoom out", null, () -> zoom(selected, -1));
         if (selected < zooms.size() && zooms.get(selected) != 1f) {
